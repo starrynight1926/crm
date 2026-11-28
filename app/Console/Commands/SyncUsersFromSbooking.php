@@ -79,7 +79,7 @@ class SyncUsersFromSbooking extends Command
         // email dạng admin.hn/hcm/dn@... nhưng username sbooking là admin59ntn/207nvt/...
         // → local-part match fail.
         // Không đè record đã map thủ công (chỉ set khi đang NULL) để tôn trọng UI map trong Settings.
-        $mapped = 0; $conflict = 0;
+        $mapped = 0; $conflict = 0; $taken = 0;
         $scrmUsers = User::whereNull('sbooking_user_id')->whereNotNull('email')->get(['id', 'email', 'name']);
         foreach ($scrmUsers as $u) {
             $emailLc = strtolower($u->email);
@@ -90,10 +90,17 @@ class SyncUsersFromSbooking extends Command
             }
             if ($matches->isEmpty()) continue;
             if ($matches->count() > 1) { $conflict++; continue; }
-            $u->update(['sbooking_user_id' => (int) $matches->first()->sbooking_id]);
+            $sbId = (int) $matches->first()->sbooking_id;
+            // Tránh UNIQUE conflict: nếu sbooking_user_id này đã có user SCRM
+            // khác giữ, bỏ qua (admin vào UI quyết ai giữ).
+            if (User::where('sbooking_user_id', $sbId)->where('id', '!=', $u->id)->exists()) {
+                $taken++;
+                continue;
+            }
+            $u->update(['sbooking_user_id' => $sbId]);
             $mapped++;
         }
-        $this->info("Auto-map users↔sbooking: {$mapped} mapped, {$conflict} bỏ qua (nhiều match).");
+        $this->info("Auto-map users↔sbooking: {$mapped} mapped, {$conflict} nhiều match, {$taken} sb_id đã bị user khác giữ.");
 
         Log::info('sb:sync-users', ['created' => $created, 'updated' => $updated, 'total' => count($rows), 'auto_mapped' => $mapped, 'conflict' => $conflict]);
         return self::SUCCESS;
