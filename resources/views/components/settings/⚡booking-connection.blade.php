@@ -96,11 +96,23 @@ new class extends Component
     public function saveUserMappings(): void
     {
         abort_unless(auth()->user()?->hasPermission('connection.manage'), 403);
-        foreach ($this->userMappings as $userId => $sbookingUserId) {
-            User::where('id', (int) $userId)->update([
-                'sbooking_user_id' => $sbookingUserId ? (int) $sbookingUserId : null,
-            ]);
-        }
+        \DB::transaction(function () {
+            foreach ($this->userMappings as $userId => $sbookingUserId) {
+                $uid = (int) $userId;
+                $sid = $sbookingUserId ? (int) $sbookingUserId : null;
+
+                // Giải phóng ràng buộc unique: nếu sbooking_user_id này đang gắn
+                // ở user khác, set null trước (user đó mất mapping, cần admin
+                // chỉnh lại thủ công nếu cần). Idempotent khi mapping không đổi.
+                if ($sid !== null) {
+                    User::where('sbooking_user_id', $sid)
+                        ->where('id', '!=', $uid)
+                        ->update(['sbooking_user_id' => null]);
+                }
+
+                User::where('id', $uid)->update(['sbooking_user_id' => $sid]);
+            }
+        });
         session()->flash('ok', 'Đã lưu mapping user scrm ↔ sbooking.');
     }
 
