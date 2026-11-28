@@ -60,7 +60,7 @@ class DanhMucDichVuMirrorController extends Controller
             'total'        => $rows->count(),
             'active'       => $rows->where('active', true)->count(),
             'has_pivot_dv_phong' => DB::table('sb_dich_vu_phong')->count() > 0,
-            'last_sync'    => SbService::max('synced_at'),
+            'last_sync'    => ($ls = SbService::max('synced_at')) ? \Illuminate\Support\Carbon::parse($ls) : null,
             'ktv_mirror'   => SbBacSi::count(),
         ];
 
