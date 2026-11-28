@@ -73,15 +73,21 @@ class SyncUsersFromSbooking extends Command
 
         $this->info("Xong. Tạo mới: {$created}, cập nhật: {$updated}, tổng: " . count($rows));
 
-        // 2026-08-03 fix bug #1+#4: auto-map scrm.users.sbooking_user_id theo local-part email
-        //   scrm.users.email  = "hn.sale04@longevity.com.vn" → local-part = "hn.sale04"
-        //   sb_users.username = "hn.sale04" → khớp → set users.sbooking_user_id = sb_users.sbooking_id
+        // 2026-08-03 fix bug #1+#4: auto-map scrm.users.sbooking_user_id
+        // 2026-11-28: ưu tiên match EMAIL trước (admin.hn@... khớp admin.hn@... thẳng),
+        // fallback local-part ↔ username cho user pattern cũ. Lý do: admin cơ sở có
+        // email dạng admin.hn/hcm/dn@... nhưng username sbooking là admin59ntn/207nvt/...
+        // → local-part match fail.
         // Không đè record đã map thủ công (chỉ set khi đang NULL) để tôn trọng UI map trong Settings.
         $mapped = 0; $conflict = 0;
         $scrmUsers = User::whereNull('sbooking_user_id')->whereNotNull('email')->get(['id', 'email', 'name']);
         foreach ($scrmUsers as $u) {
-            $local = strstr(strtolower($u->email), '@', true) ?: strtolower($u->email);
-            $matches = SbUser::where('username', $local)->get();
+            $emailLc = strtolower($u->email);
+            $matches = SbUser::whereRaw('LOWER(email) = ?', [$emailLc])->get();
+            if ($matches->isEmpty()) {
+                $local = strstr($emailLc, '@', true) ?: $emailLc;
+                $matches = SbUser::where('username', $local)->get();
+            }
             if ($matches->isEmpty()) continue;
             if ($matches->count() > 1) { $conflict++; continue; }
             $u->update(['sbooking_user_id' => (int) $matches->first()->sbooking_id]);
