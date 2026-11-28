@@ -47,9 +47,10 @@ new class extends Component
 
     /** Mã rút gọn hiển thị trên tab theo slug sbooking (đồng bộ với navbar). */
     public const SHORT_NAMES = [
-        '59ntn'     => 'CS1: 59NTN',
-        '207nvt'    => 'CS2: 207NVT',
-        '11-15tdn'  => 'CS3: 11&15TDN',
+        '59ntn-hn'     => 'CS1: 59NTN',
+        '207nvt-hcm'   => 'CS2: 207NVT',
+        '1115tdn-dn'   => 'CS3: 11&15TDN',
+        '137cnct-hcm'  => 'CS4: 137CNCT',
     ];
 
     /** Row đang được edit inline (id => field array) */
