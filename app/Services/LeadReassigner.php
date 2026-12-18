@@ -79,20 +79,18 @@ class LeadReassigner
             if ($role !== self::ROLE_OWNER) {
                 throw new DomainException('Chỉ Admin hệ thống mới đổi được vai trò này.');
             }
-            $facilityOrg = $lead->org_unit_id;
-            if ($facilityOrg === null) {
+            $facilityId = $lead->facility_id;
+            if ($facilityId === null) {
                 throw new DomainException('Lead chưa gắn cơ sở — không đổi được.');
             }
-            $orgUnit = $lead->orgUnit;
-            if (! $orgUnit || ! $orgUnit->allow_lead_reassign) {
+            $facility = $lead->facility;
+            if (! $facility || ! $facility->allow_lead_reassign) {
                 throw new DomainException('Cơ sở này chưa bật quyền đổi người tiếp đón.');
             }
-            $actorOrgs = $actor->memberOrgUnitIds();
-            if (! in_array($facilityOrg, $actorOrgs, true)) {
+            if (! in_array($facilityId, $actor->facilityIds(), true)) {
                 throw new DomainException('Bạn không phụ trách cơ sở của lead này.');
             }
-            $newOwnerOrgs = $newOwner->memberOrgUnitIds();
-            if (! in_array($facilityOrg, $newOwnerOrgs, true)) {
+            if (! in_array($facilityId, $newOwner->facilityIds(), true)) {
                 throw new DomainException('Sale mới không thuộc cơ sở của lead.');
             }
             if ($lead->booking_status !== Lead::BOOKING_CHO_DUYET) {

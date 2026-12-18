@@ -52,8 +52,20 @@ Nhật ký webhook/API call: id, source_type, connection_id (logic), http_status
 | name, code | |
 | path | materialized path, VD `/1/4/9/` — query subtree bằng `path LIKE '/1/4/%'` |
 | depth, position, active | |
-| allow_lead_without_phone | bool (Phase 6.27) — bật ở cấp cơ sở để chấp nhận lead null SĐT ở form "Lead thiếu info" |
-| allow_lead_reassign | bool (Phase 6.28) — bật ở cấp cơ sở để Team Leader cơ sở đó được đổi người tiếp đón booking chờ duyệt. Admin hệ thống (`lead.reassign_any`) bypass toggle |
+| allow_lead_without_phone | bool (Phase 6.27) — bật ở cấp chi nhánh (HN/ĐN/HCM) để chấp nhận lead null SĐT ở form "Lead thiếu info" |
+
+**facilities** — cơ sở vật lý (HN 59NTN, HCM 207NVT, HCM 137CNCT, ĐN 11-15TĐN)
+| Cột | Ghi chú |
+|---|---|
+| id, parent_id, name, active | |
+| booking_co_so_slug, sbooking_co_so_id | map sang lara-sbooking |
+| allow_lead_reassign | bool (Phase 6.28) — bật per cơ sở để Team Leader thuộc cơ sở đó đổi được người tiếp đón booking "chờ duyệt". Admin hệ thống (`lead.reassign_any`) bypass toggle |
+
+**user_facilities** (Phase 6.28) — pivot nhân viên ↔ cơ sở (1 nhân viên có thể thuộc nhiều cơ sở)
+| Cột | Ghi chú |
+|---|---|
+| id, user_id FK, facility_id FK | unique (user_id, facility_id) |
+| is_primary | bool — đánh dấu cơ sở chính (optional) |
 
 **roles** — id, name, description, is_system. Role tự định nghĩa.
 

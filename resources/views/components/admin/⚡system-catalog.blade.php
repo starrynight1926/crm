@@ -2,6 +2,7 @@
 
 use App\Models\Assignment;
 use App\Models\CustomField;
+use App\Models\Facility;
 use App\Models\Lead;
 use App\Models\OrgUnit;
 use App\Models\PoolUnit;
@@ -30,11 +31,18 @@ new class extends Component
 
     public const TABS = [
         'org' => 'Cơ cấu tổ chức',
+        'facility' => 'Cơ sở',
         'staff' => 'Nhân sự',
         'service' => 'Dịch vụ',
         'lead' => 'Khách hàng',
         'field' => 'Trường thông tin KH',
     ];
+
+    /** Phase 6.28 — id user đang mở panel "Sửa cơ sở" (null = đóng). */
+    public ?int $editingFacilitiesUserId = null;
+
+    /** Tạm giữ danh sách facility_id đang tick trong panel. */
+    public array $editingFacilityIds = [];
 
     public function mount(): void
     {
@@ -79,11 +87,34 @@ new class extends Component
     {
         return match ($this->activeTab) {
             'org' => $this->orgRows(),
+            'facility' => $this->facilityRows(),
             'staff' => $this->staffRows(),
             'service' => $this->serviceRows(),
             'lead' => $this->leadRows(),
             'field' => $this->fieldRows(),
         };
+    }
+
+    /** Phase 6.28 — cột cơ sở + toggle reassign. */
+    private function facilityRows(): array
+    {
+        return Facility::orderBy('parent_id')->orderBy('id')->get()->map(fn ($f) => [
+            'id' => $f->id,
+            'name' => $f->name,
+            'parent_id' => $f->parent_id,
+            'active' => (bool) $f->active,
+            'booking_co_so_slug' => $f->booking_co_so_slug,
+            'allow_lead_reassign' => (bool) $f->allow_lead_reassign,
+        ])->all();
+    }
+
+    public function toggleAllowReassign(int $facilityId): void
+    {
+        abort_unless(auth()->user()?->hasPermission('user.manage'), 403);
+        $f = Facility::find($facilityId);
+        if (! $f) return;
+        $f->allow_lead_reassign = ! $f->allow_lead_reassign;
+        $f->save();
     }
 
     private function orgRows(): array
@@ -116,16 +147,18 @@ new class extends Component
 
     private function staffRows(): array
     {
-        return User::with('assignments.role', 'assignments.orgUnit')
+        return User::with(['assignments.role', 'assignments.orgUnit', 'facilities'])
             ->orderBy('email')->limit(500)->get()
             ->map(function ($u) {
                 $assigns = $u->assignments->map(fn ($a) => ($a->role?->name ?? '?') . ' @ ' . ($a->orgUnit?->name ?? '?'))->implode('; ');
                 return [
+                    'id' => $u->id,
                     'username' => $u->username,
                     'name' => $u->name,
                     'email' => $u->email,
                     'status' => $u->status,
                     'assignments' => $assigns,
+                    'facilities_label' => $u->facilities->pluck('name')->implode(', ') ?: '—',
                 ];
             })->all();
     }
@@ -197,11 +230,58 @@ new class extends Component
     {
         return [
             'org' => OrgUnit::count(),
+            'facility' => Facility::count(),
             'staff' => User::count(),
             'service' => SbService::distinct('ten')->count('ten'),
             'lead' => Lead::count(),
             'field' => CustomField::count(),
         ];
+    }
+
+    /** Phase 6.28 — mở panel sửa cơ sở cho 1 user. */
+    public function openEditFacilities(int $userId): void
+    {
+        abort_unless(auth()->user()?->hasPermission('user.manage'), 403);
+        $u = User::find($userId);
+        if (! $u) return;
+        $this->editingFacilitiesUserId = $userId;
+        $this->editingFacilityIds = $u->facilityIds();
+    }
+
+    public function cancelEditFacilities(): void
+    {
+        $this->editingFacilitiesUserId = null;
+        $this->editingFacilityIds = [];
+    }
+
+    public function saveEditFacilities(): void
+    {
+        abort_unless(auth()->user()?->hasPermission('user.manage'), 403);
+        if ($this->editingFacilitiesUserId === null) return;
+
+        $u = User::find($this->editingFacilitiesUserId);
+        if (! $u) return;
+
+        $ids = array_values(array_unique(array_map('intval', $this->editingFacilityIds)));
+        $validIds = Facility::whereIn('id', $ids)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $sync = [];
+        foreach ($validIds as $fid) {
+            $sync[$fid] = ['is_primary' => false];
+        }
+        $u->facilities()->sync($sync);
+
+        \App\Models\AuditLog::record('update_user_facilities', $u, [
+            'facility_ids' => $validIds,
+        ]);
+
+        $this->editingFacilitiesUserId = null;
+        $this->editingFacilityIds = [];
+    }
+
+    public function activeFacilitiesList(): array
+    {
+        return Facility::where('active', true)->orderBy('name')->get()
+            ->map(fn ($f) => ['id' => $f->id, 'name' => $f->name])->all();
     }
 }; ?>
 
@@ -361,12 +441,19 @@ new class extends Component
                         <th class="px-3 py-2 text-left">Path</th>
                         <th class="px-3 py-2 text-left">Active</th>
                         <th class="px-3 py-2 text-center" title="Phase 6.27 — cho phép upload lead không có SĐT (chỉ cấp chi nhánh HN/ĐN/HCM)">Cho phép lead ⌀ SĐT</th>
+                    @elseif ($activeTab === 'facility')
+                        <th class="px-3 py-2 text-left">ID</th>
+                        <th class="px-3 py-2 text-left">Tên cơ sở</th>
+                        <th class="px-3 py-2 text-left">Slug sbooking</th>
+                        <th class="px-3 py-2 text-left">Active</th>
+                        <th class="px-3 py-2 text-center" title="Phase 6.28 — cho phép Team Leader của cơ sở đổi người tiếp đón booking chờ duyệt">Cho phép đổi người tiếp đón</th>
                     @elseif ($activeTab === 'staff')
                         <th class="px-3 py-2 text-left">Username</th>
                         <th class="px-3 py-2 text-left">Tên</th>
                         <th class="px-3 py-2 text-left">Email</th>
                         <th class="px-3 py-2 text-left">Status</th>
                         <th class="px-3 py-2 text-left">Assignments</th>
+                        <th class="px-3 py-2 text-left" title="Phase 6.28 — cơ sở nhân viên phụ trách">Cơ sở</th>
                     @elseif ($activeTab === 'service')
                         <th class="px-3 py-2 text-left">Tên</th>
                         <th class="px-3 py-2 text-left">Loại</th>
@@ -414,12 +501,52 @@ new class extends Component
                                     <span class="text-ink/20 text-xs">—</span>
                                 @endif
                             </td>
+                        @elseif ($activeTab === 'facility')
+                            <td class="px-3 py-1.5 font-mono text-xs">{{ $r['id'] }}</td>
+                            <td class="px-3 py-1.5">{{ $r['name'] }}</td>
+                            <td class="px-3 py-1.5 text-xs font-mono">{{ $r['booking_co_so_slug'] ?? '—' }}</td>
+                            <td class="px-3 py-1.5">{!! $r['active'] ? '✅' : '⛔' !!}</td>
+                            <td class="px-3 py-1.5 text-center">
+                                <button type="button"
+                                        wire:click="toggleAllowReassign({{ $r['id'] }})"
+                                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border {{ $r['allow_lead_reassign'] ? 'bg-emerald-50 border-emerald-300 text-emerald-700' : 'bg-slate-50 border-slate-300 text-ink/50' }}"
+                                        title="Click để {{ $r['allow_lead_reassign'] ? 'TẮT' : 'BẬT' }}">
+                                    {{ $r['allow_lead_reassign'] ? '✅ Bật' : '⛔ Tắt' }}
+                                </button>
+                            </td>
                         @elseif ($activeTab === 'staff')
                             <td class="px-3 py-1.5 font-mono text-xs">{{ $r['username'] }}</td>
                             <td class="px-3 py-1.5">{{ $r['name'] }}</td>
                             <td class="px-3 py-1.5 text-xs">{{ $r['email'] }}</td>
                             <td class="px-3 py-1.5 text-xs">{{ $r['status'] }}</td>
                             <td class="px-3 py-1.5 text-xs text-ink/60">{{ $r['assignments'] }}</td>
+                            <td class="px-3 py-1.5 text-xs">
+                                @if ($editingFacilitiesUserId === $r['id'])
+                                    <div class="space-y-1 bg-amber-50 p-2 rounded border border-amber-200">
+                                        @foreach ($this->activeFacilitiesList() as $f)
+                                            <label class="flex items-center gap-1 text-xs cursor-pointer">
+                                                <input type="checkbox" wire:model="editingFacilityIds" value="{{ $f['id'] }}"
+                                                       class="rounded border-slate-300">
+                                                <span>{{ $f['name'] }}</span>
+                                            </label>
+                                        @endforeach
+                                        <div class="flex gap-1 mt-2">
+                                            <button type="button" wire:click="saveEditFacilities"
+                                                    class="px-2 py-0.5 rounded bg-emerald-600 text-white text-xs">Lưu</button>
+                                            <button type="button" wire:click="cancelEditFacilities"
+                                                    class="px-2 py-0.5 rounded bg-slate-200 text-ink text-xs">Huỷ</button>
+                                        </div>
+                                    </div>
+                                @else
+                                    <div class="flex items-center gap-2">
+                                        <span class="text-ink/70">{{ $r['facilities_label'] }}</span>
+                                        <button type="button" wire:click="openEditFacilities({{ $r['id'] }})"
+                                                class="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs hover:bg-indigo-100">
+                                            Sửa
+                                        </button>
+                                    </div>
+                                @endif
+                            </td>
                         @elseif ($activeTab === 'service')
                             <td class="px-3 py-1.5">{{ $r['ten'] }}</td>
                             <td class="px-3 py-1.5 text-xs whitespace-nowrap">{{ $r['loai'] }}</td>

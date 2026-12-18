@@ -55,4 +55,19 @@ class User extends Authenticatable
     {
         return $this->hasMany(UpsListMember::class);
     }
+
+    /**
+     * Phase 6.28 — Cơ sở nhân viên phụ trách (có thể nhiều). Dùng guard reassign + scope report.
+     */
+    public function facilities(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(Facility::class, 'user_facilities')
+            ->withPivot('is_primary')->withTimestamps();
+    }
+
+    /** @return int[] */
+    public function facilityIds(): array
+    {
+        return $this->facilities()->pluck('facilities.id')->map(fn ($id) => (int) $id)->all();
+    }
 }

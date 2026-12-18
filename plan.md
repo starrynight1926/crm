@@ -295,8 +295,14 @@ Bổ sung nối tiếp 6.21. Không đụng phase đã done. Chốt thiết kế
 
 Nguyên tắc UPS: sale cũ **giữ nguyên vị trí** trong vòng chia (không bị skip), sale mới **nhận hộ** không tăng counter. Nguồn không chia UPS cũng đổi được. Sync 2 chiều CRM ↔ sbooking ↔ hồ sơ nhân sự.
 
+### 6.28.pre — User ↔ Facility mapping
+- [x] Migration `user_facilities` (pivot `user_id` + `facility_id` + `is_primary`).
+- [x] `User::facilities()` relation + `facilityIds()` helper. `Facility::users()`.
+- [ ] UI tab Nhân sự (`admin/⚡system-catalog.blade.php`): thêm cột "Cơ sở" = multi-select các facility active. Chỉ `user.manage` sửa được.
+- [ ] Seed: để trống cho admin gán tay (chưa auto-backfill).
+
 ### 6.28.a — Migration & permission
-- [ ] Migration `org_units`: thêm `allow_lead_reassign` boolean default false (apply cấp cơ sở, UI gate ở depth=cơ sở).
+- [x] Migration `facilities.allow_lead_reassign` boolean default false — toggle **per cơ sở** (HCM 2 cơ sở → 2 toggle riêng).
 - [ ] Seed permission mới trong `PermissionSeeder`:
   - `lead.reassign_facility` — Team Leader dùng, scope cơ sở + status chờ duyệt.
   - `lead.reassign_any` — Admin hệ thống, bypass toggle + scope + status.
