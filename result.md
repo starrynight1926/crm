@@ -3309,6 +3309,46 @@ Nguồn: gom `lead_status_logs` (user_id) + `lead_distribution_logs` (actor_id),
 - Case C: thử gộp vào chính nó / vào lead trashed / vào lead no_phone khác → phải báo lỗi.
 - Verify `audit_logs` + `lead_status_logs` ghi đúng.
 
+## 2026-12-18 — Phase 6.28: Đổi người tiếp đón + toggle per cơ sở + pivot user_facilities 🟢
+
+**Scope**: Team Leader (role `Team Leader`) đổi sale phụ trách booking "chờ duyệt" trong cơ sở mình khi toggle `facilities.allow_lead_reassign` bật. Admin hệ thống (role `Admin`) toàn quyền đổi 3 vai trò (phụ trách / tạo / tư vấn) không giới hạn cơ sở, không giới hạn trạng thái. Admin vận hành (DM HCM, Admin cơ sở) KHÔNG có quyền. Sale cũ giữ nguyên vị trí UPS; sale mới nhận hộ không tăng counter.
+
+**Đã làm** (branch `nineteenth`, 2 commit `f0cc0f1` + `9687e65` + commit kế tiếp):
+- Migration + model:
+  - `facilities.allow_lead_reassign` (per cơ sở vật lý, HCM 2 cơ sở = 2 toggle).
+  - `user_facilities` pivot (user_id, facility_id, is_primary) — 1 nhân viên nhiều cơ sở.
+  - `User::facilities()` + `facilityIds()` helper; `Facility::users()`; cast + fillable.
+- Permissions: `lead.reassign_facility` (TL) + `lead.reassign_any` (Admin hệ thống) trong `PermissionSeeder` + gán role trong `RolePermissionSyncSeeder`.
+- Service [LeadReassigner](app/Services/LeadReassigner.php): guard 2 tier (TL / Admin), 3 role (owner/creator/consultant), update field + booking_logs.user_id + lead_ownership_history (tự ghi qua hook `Lead::updated`) + audit `reassign_lead` + lead_status_logs. KHÔNG đụng ups_rotation_state. Sync sang sbooking qua `SbookingClient::pushReassign` (silent fail).
+- UI:
+  - Tab `facility` mới trong `admin/⚡system-catalog.blade.php` → toggle per cơ sở.
+  - Tab `staff` thêm cột "Cơ sở" + inline multi-select checkbox để gán cơ sở cho nhân viên.
+  - Component Livewire mới [`leads/⚡lead-reassign.blade.php`](resources/views/components/leads/⚡lead-reassign.blade.php) + route `GET /leads/{lead}/reassign` + view `leads/reassign.blade.php`.
+  - Lead-form: nút "🔄 Đổi người tiếp đón" cạnh "Hủy", chỉ hiện với user có perm.
+- Fix phụ: migration `2026_08_19_210000_split_booking_log_type_tu_van.php` đổi `UPDATE ... JOIN` → subquery để chạy được trên SQLite (test in-memory). Pre-existing bug, không block test suite.
+
+**Test** ([LeadReassignerTest](tests/Feature/LeadReassignerTest.php) — 9/9 pass):
+- TL đổi OK khi: cùng cơ sở + toggle bật + booking chờ duyệt + newOwner cùng cơ sở.
+- TL fail khi: toggle off / khác cơ sở / status ≠ chờ duyệt / role ≠ owner.
+- Admin đổi được cả 3 role, cross-cơ sở, bất kỳ status.
+- User không quyền → fail. Đổi trùng user → fail. Thiếu lý do → fail.
+- Audit log + lead_ownership_history ghi đúng.
+
+**User cần chạy sau pull**:
+```
+php artisan migrate
+php artisan db:seed --class=PermissionSeeder
+php artisan db:seed --class=RolePermissionSyncSeeder
+```
+
+**Manual QA còn lại** (user tự test):
+- Vào Danh mục hệ thống → tab **Cơ sở** → bật toggle 1 cơ sở.
+- Tab **Nhân sự** → nút "Sửa" → tick cơ sở cho TL + Sale.
+- Mở lead có booking chờ duyệt → nút 🔄 "Đổi người tiếp đón" → chọn sale mới + lý do → verify đổi thành công + sbooking sync (check `booking_logs.sync_error`).
+- Audit: `SELECT * FROM audit_logs WHERE action='reassign_lead' ORDER BY id DESC`.
+
+**Chưa làm**: filter action = `reassign_lead` trong màn Audit Log (chưa có màn Audit Log UI dedicated — tra tay qua query console đủ).
+
 ## 2026-10-19 — PLCP: logo + layout header + fix tên BS + mở tab mới + meta share FB/Zalo 🟢
 
 **Scope**: tinh chỉnh mẫu PLCP (hồ sơ chăm sóc) + meta share social cho data app.

@@ -14,12 +14,15 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Bước 1: nhánh có dich_vu.thuoc_nhom = 'tu_van' → 'tu_van'.
+        // Phase 6.28 (2026-12-18): SQLite không hỗ trợ `UPDATE ... JOIN` nên test suite (in-memory sqlite)
+        // crash sớm ở migration này. Chuyển sang subquery chạy được cả MySQL + SQLite.
         $tuVan = DB::update("
-            UPDATE booking_logs bl
-            JOIN sb_services s ON s.sbooking_id = bl.sb_dich_vu_id
-            SET bl.type = 'tu_van'
-            WHERE bl.type = 'tham_kham' AND s.thuoc_nhom = 'tu_van'
+            UPDATE booking_logs
+            SET type = 'tu_van'
+            WHERE type = 'tham_kham'
+              AND sb_dich_vu_id IN (
+                SELECT sbooking_id FROM sb_services WHERE thuoc_nhom = 'tu_van'
+              )
         ");
 
         // Bước 2: còn lại 'tham_kham' → 'kham_ls'.

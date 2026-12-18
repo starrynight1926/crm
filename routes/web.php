@@ -133,6 +133,16 @@ Route::middleware('auth')->group(function () {
         Route::post('/{lead}/booking/{log}/comment',          [\App\Http\Controllers\LeadBookingActionController::class, 'comment'])->name('leads.booking.comment');
         // 2026-09-11 — Tải PLCP đã fill mã KH / tên / ngày lập / cơ sở.
         Route::get('/{lead}/booking/{log}/plcp',              [\App\Http\Controllers\LeadPlcpController::class, 'download'])->name('leads.booking.plcp');
+        // Phase 6.28 — Đổi người tiếp đón (TL cơ sở + Admin hệ thống).
+        Route::get('/{lead}/reassign', function (\App\Models\Lead $lead) {
+            $u = auth()->user();
+            abort_unless(
+                $u->hasPermission('lead.reassign_any') || $u->hasPermission('lead.reassign_facility'),
+                403,
+                'Bạn không có quyền đổi người tiếp đón.'
+            );
+            return view('leads.reassign', ['lead' => $lead]);
+        })->name('leads.reassign');
         Route::get('/{lead}/edit', function (\App\Models\Lead $lead) {
             // 2026-08-05: đổi gate canEditPersonalInfo → canOpenEditForm (owner Sale/Tele mở
             // được form để ghi call/booking log, dù không có perm sửa info personal).

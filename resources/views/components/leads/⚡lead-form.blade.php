@@ -2741,6 +2741,14 @@ new class extends Component
             @endif
         </div>
         <div class="flex flex-wrap items-center gap-3">
+            {{-- Phase 6.28 — nút đổi người tiếp đón (Admin hệ thống + TL cơ sở có toggle bật). --}}
+            @if ($lead?->exists && auth()->user()?->hasAnyPermission(['lead.reassign_any', 'lead.reassign_facility']))
+                <a href="{{ route('leads.reassign', $lead) }}"
+                   class="flex items-center gap-2 text-sm font-semibold text-indigo-700 border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-4 py-2.5 rounded-md"
+                   title="Đổi sale phụ trách / sale tạo / sale tư vấn">
+                    🔄 Đổi người tiếp đón
+                </a>
+            @endif
             <a href="{{ $lead ? route('leads.show', $lead) : (auth()->user()->hasPermission('lead.view') ? route('leads.index') : route('dashboard')) }}" class="text-sm font-semibold text-ink/60 border border-gold-200 px-5 py-2.5 rounded-md hover:bg-gold-50">Hủy</a>
             {{-- 2026-08-09: đổi "Đặt booking" (chuyển tab nội bộ) → "Mở PM Booking" (mở tab mới sang sbooking).
                  Sbooking dùng session riêng, session SCRM không share — nếu user chưa login sbooking sẽ vào form login (username khớp SCRM sau refactor 2026-08-09). --}}
