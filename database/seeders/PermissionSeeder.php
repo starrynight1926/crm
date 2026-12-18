@@ -26,6 +26,8 @@ class PermissionSeeder extends Seeder
             'lead.export'         => 'L12. [Thao tác] Export lead (mặc định tắt, ghi audit)',
             'lead.source_all'     => 'L13. [Thao tác] Up data mọi nguồn — bypass gate SOURCE_PERMISSIONS',
             'lead.access_no_phone_pool' => 'L14. [Thao tác] Truy cập kho "Lead thiếu info" (lead upload không SĐT)',
+            'lead.reassign_facility' => 'L15. [Thao tác] Team Leader cơ sở đổi người tiếp đón booking "chờ duyệt" (toggle allow_lead_reassign)',
+            'lead.reassign_any'      => 'L16. [Thao tác] Admin hệ thống đổi sale phụ trách / sale tạo / sale tư vấn toàn quyền (bypass toggle + scope)',
         ],
         'distribution' => [
             // [XEM]

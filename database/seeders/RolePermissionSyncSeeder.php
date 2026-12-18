@@ -38,6 +38,8 @@ class RolePermissionSyncSeeder extends Seeder
             'lead.view_self_owned',
             // Phase 6.27 — Admin thấy kho Lead thiếu info toàn hệ thống.
             'lead.access_no_phone_pool',
+            // Phase 6.28 — Admin hệ thống toàn quyền đổi 3 vai trò, bypass toggle + scope.
+            'lead.reassign_any',
         ],
         'DM HCM' => [
             'contribution.set', 'field.approve', 'field.manage', 'lead.approve_source',
@@ -139,6 +141,8 @@ class RolePermissionSyncSeeder extends Seeder
             'lead.book_action', 'lead.update_booking',
             // Phase 6.27 — xem/thao tác kho Lead thiếu info.
             'lead.access_no_phone_pool',
+            // Phase 6.28 — TL đổi người tiếp đón booking chờ duyệt (gate thêm bởi toggle cơ sở).
+            'lead.reassign_facility',
         ],
         'Sale' => [
             'lead.consult', 'lead.create', 'lead.update',

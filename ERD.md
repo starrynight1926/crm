@@ -52,6 +52,8 @@ Nhật ký webhook/API call: id, source_type, connection_id (logic), http_status
 | name, code | |
 | path | materialized path, VD `/1/4/9/` — query subtree bằng `path LIKE '/1/4/%'` |
 | depth, position, active | |
+| allow_lead_without_phone | bool (Phase 6.27) — bật ở cấp cơ sở để chấp nhận lead null SĐT ở form "Lead thiếu info" |
+| allow_lead_reassign | bool (Phase 6.28) — bật ở cấp cơ sở để Team Leader cơ sở đó được đổi người tiếp đón booking chờ duyệt. Admin hệ thống (`lead.reassign_any`) bypass toggle |
 
 **roles** — id, name, description, is_system. Role tự định nghĩa.
 

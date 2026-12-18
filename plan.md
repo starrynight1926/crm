@@ -289,6 +289,73 @@ Bổ sung nối tiếp 6.21. Không đụng phase đã done. Chốt thiết kế
 - [ ] Manual: toggle UI, kho lead thiếu info, flow claim → điền SĐT → merge.
 - [ ] Ghi `result.md`.
 
+## Phase 6.28 — Đổi người tiếp đón (reassign) + toggle per cơ sở
+
+**Bối cảnh**: cho phép **Team Leader** (role `Team Leader`, scope theo cơ sở hiện tại của user) đổi sale phụ trách booking **chờ duyệt** trong cơ sở mình khi toggle `allow_lead_reassign` của cơ sở bật. **Admin hệ thống** (role `Admin`) toàn quyền đổi 3 vai trò: sale phụ trách / sale tạo / sale tư vấn, không giới hạn cơ sở, không giới hạn trạng thái. **Admin vận hành** (`DM HCM`, `Admin cơ sở`) KHÔNG có quyền này.
+
+Nguyên tắc UPS: sale cũ **giữ nguyên vị trí** trong vòng chia (không bị skip), sale mới **nhận hộ** không tăng counter. Nguồn không chia UPS cũng đổi được. Sync 2 chiều CRM ↔ sbooking ↔ hồ sơ nhân sự.
+
+### 6.28.a — Migration & permission
+- [ ] Migration `org_units`: thêm `allow_lead_reassign` boolean default false (apply cấp cơ sở, UI gate ở depth=cơ sở).
+- [ ] Seed permission mới trong `PermissionSeeder`:
+  - `lead.reassign_facility` — Team Leader dùng, scope cơ sở + status chờ duyệt.
+  - `lead.reassign_any` — Admin hệ thống, bypass toggle + scope + status.
+- [ ] Cập nhật `RolePermissionSyncSeeder`:
+  - `Admin` → thêm `lead.reassign_any`.
+  - `Team Leader` → thêm `lead.reassign_facility`.
+  - KHÔNG thêm vào `Admin cơ sở` / `DM HCM`.
+- [ ] Cập nhật `OrgUnit` model (fillable + cast).
+
+### 6.28.b — Service `LeadReassigner`
+- [ ] `App\Services\LeadReassigner::reassign(Lead $lead, User $newOwner, User $actor, string $reason, string $role = 'owner', string $channel = 'crm'): array`:
+  - `$role` ∈ {`owner` (sale phụ trách), `creator` (sale tạo), `consultant` (sale tư vấn)}.
+  - Guard:
+    - Actor có `lead.reassign_any` → pass.
+    - Else actor có `lead.reassign_facility` + `$role === 'owner'` + cơ sở lead bật toggle + actor cùng cơ sở lead + newOwner cùng cơ sở lead + lead có booking status = `cho_duyet` → pass.
+    - Còn lại → throw `DomainException`.
+  - Transaction:
+    - Update field tương ứng: `owner_id` / `imported_by` / `consultant_1_id`.
+    - **KHÔNG** đụng `ups_rotation_state` / counter UPS (sale cũ giữ vị trí vòng).
+    - Append `lead_ownership_history` (from_user_id, to_user_id, role, reason, actor_id, channel).
+    - Update `booking_logs` liên quan (sale phụ trách booking).
+    - Push sang sbooking qua `SbookingClient::pushReassign($log, $newOwner, $actor, $reason)` khi có booking.
+    - Audit `audit_logs` action = `reassign_lead`, payload chi tiết.
+    - `lead_status_logs` ghi từ → đến.
+- [ ] `SbookingClient::pushReassign(BookingLog $log, User $newOwner, User $actor, string $reason)`: gọi `PATCH /api/bookings/{sbooking_id}/reassign` payload `{sbooking_user_id, reason, actor_id, actor_name}`.
+  - (Bên sbooking repo: thêm endpoint riêng — note ở `plan-integration-sbooking.md`, không code trong phase này, chỉ interface + mock test.)
+
+### 6.28.c — Settings UI toggle per cơ sở
+- [ ] Trong `admin/⚡system-catalog.blade.php` tab "Cơ cấu tổ chức": thêm toggle "Cho phép đổi người tiếp đón" cho org_unit cấp cơ sở (bên cạnh `allow_lead_without_phone`).
+- [ ] Permission check: `user.manage`.
+
+### 6.28.d — UI đổi người ở booking chờ duyệt (Team Leader)
+- [ ] `booking/⚡approval-list.blade.php` (màn duyệt booking): mỗi row booking `status=cho_duyet`, nếu user có `lead.reassign_facility` + cùng cơ sở + toggle bật → hiện nút "Đổi người tiếp đón".
+- [ ] Click → modal: dropdown sale cùng cơ sở (exclude owner hiện tại) + textarea lý do (required) → confirm → gọi `LeadReassigner`.
+- [ ] Flash success/error + refresh row.
+
+### 6.28.e — UI 3 vai trò (Admin hệ thống)
+- [ ] `leads/⚡lead-form.blade.php`: với user có `lead.reassign_any`, hiện 3 nút "Đổi" cạnh field Sale phụ trách / Sale tạo / Sale tư vấn chính.
+- [ ] Modal: dropdown toàn bộ sale (không giới hạn cơ sở) + lý do.
+- [ ] `booking/⚡booking-detail.blade.php` / màn booking chi tiết: tương tự cho sale phụ trách booking (sync ngược về lead).
+
+### 6.28.f — Filter audit log
+- [ ] `admin/⚡audit-log.blade.php`: thêm option filter action = `reassign_lead`.
+- [ ] Hiển thị cột payload: role (owner/creator/consultant), from → to, reason, channel.
+
+### 6.28.g — Test & QA
+- [ ] Feature test `LeadReassignerTest`:
+  - TL đổi lead cùng cơ sở, booking chờ duyệt, newOwner cùng cơ sở, toggle bật → OK.
+  - TL đổi lead cơ sở khác → fail.
+  - TL đổi lead status ≠ chờ duyệt → fail.
+  - Toggle off → TL đổi → fail.
+  - Admin vận hành (`Admin cơ sở`) gọi service → fail.
+  - Admin hệ thống đổi bất kỳ (cross-cơ sở, bất kỳ status, 3 role) → OK.
+  - Verify `ups_rotation_state` không thay đổi sau reassign.
+  - Mock `SbookingClient::pushReassign` được gọi khi có booking.
+  - Verify `lead_ownership_history` + `audit_logs` ghi đúng.
+- [ ] Manual QA: toggle UI, modal từ booking chờ duyệt, 3 nút admin, audit log filter, sync sbooking.
+- [ ] Ghi `result.md`.
+
 ## Phase 7 — Ads API + hoàn thiện
 - [ ] Màn 14 đầy đủ: kết nối Facebook Lead Form / TikTok / Google Ads, sync định kỳ
 - [ ] Seed ~200–300k lead giả, test index/pagination/aggregate ở quy mô thật, tune query

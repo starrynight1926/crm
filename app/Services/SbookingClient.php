@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Models\BookingLog;
 use App\Models\Facility;
 use App\Models\SbService;
+use App\Models\User;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -390,6 +392,45 @@ class SbookingClient
                 ]);
             return $r->successful();
         } catch (Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Phase 6.28 — push đổi người tiếp đón sang sbooking.
+     * Endpoint `PATCH /api/bookings/{id}/reassign` (bên lara-sbooking triển khai).
+     * Silent fail (ghi sync_error + log warning) để không chặn CRM.
+     */
+    public function pushReassign(BookingLog $log, User $newOwner, User $actor, string $reason): bool
+    {
+        if (! $log->sbooking_booking_id) return false;
+
+        $sbookingUserId = $newOwner->sbooking_user_id;
+        if (! $sbookingUserId) {
+            $this->markFailed($log, 'Sale mới chưa có sbooking_user_id — không sync được.');
+            return false;
+        }
+
+        $token = config('services.booking.api_token');
+        $baseUrl = rtrim(config('services.booking.api_url') ?: '', '/');
+        if (! $token || ! $baseUrl) return false;
+
+        try {
+            $r = Http::withToken($token)->connectTimeout(3)->timeout(15)->acceptJson()
+                ->patch($baseUrl . '/bookings/' . (int) $log->sbooking_booking_id . '/reassign', [
+                    'sbooking_user_id' => (int) $sbookingUserId,
+                    'reason'           => $reason,
+                    'actor_id'         => (int) $actor->id,
+                    'actor_name'       => $actor->name,
+                ]);
+            if (! $r->successful()) {
+                $this->markFailed($log, 'sbooking reassign fail: HTTP ' . $r->status() . ' ' . substr($r->body(), 0, 200));
+                return false;
+            }
+            return true;
+        } catch (Throwable $e) {
+            Log::warning('SbookingClient::pushReassign exception: ' . $e->getMessage());
+            $this->markFailed($log, 'sbooking reassign exception: ' . $e->getMessage());
             return false;
         }
     }
