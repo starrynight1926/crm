@@ -143,6 +143,15 @@ Route::middleware('auth')->group(function () {
             );
             return view('leads.reassign', ['lead' => $lead]);
         })->name('leads.reassign');
+        // Phase 6.29 — Luồng phụ trách (CM cơ sở thêm sale tele/tiếp đón).
+        Route::get('/{lead}/flows', function (\App\Models\Lead $lead) {
+            abort_unless($lead->isVisibleTo(auth()->user()), 403);
+            return view('leads.flows', ['lead' => $lead]);
+        })->name('leads.flows');
+        Route::get('/{lead}/history', function (\App\Models\Lead $lead) {
+            abort_unless($lead->isVisibleTo(auth()->user()), 403);
+            return view('leads.history', ['lead' => $lead]);
+        })->name('leads.history');
         Route::get('/{lead}/edit', function (\App\Models\Lead $lead) {
             // 2026-08-05: đổi gate canEditPersonalInfo → canOpenEditForm (owner Sale/Tele mở
             // được form để ghi call/booking log, dù không có perm sửa info personal).

@@ -40,6 +40,8 @@ class RolePermissionSyncSeeder extends Seeder
             'lead.access_no_phone_pool',
             // Phase 6.28 — Admin hệ thống toàn quyền đổi 3 vai trò, bypass toggle + scope.
             'lead.reassign_any',
+            // Phase 6.29 — Admin bypass luôn quyền thêm luồng.
+            'lead.flow_grant',
         ],
         'DM HCM' => [
             'contribution.set', 'field.approve', 'field.manage', 'lead.approve_source',
@@ -68,6 +70,8 @@ class RolePermissionSyncSeeder extends Seeder
             'phase.close.checkin', 'phase.close.new',
             'report.view', 'source.up.sa', 'source.up.mkt_br',
             'lead.view_self_owned',
+            // Phase 6.29 — Manager (CM cơ sở) được thêm luồng phụ trách cho khách đã khám tại cơ sở.
+            'lead.flow_grant',
         ],
         'Admin cơ sở' => [
             'lead.book_action', 'lead.create', 'lead.delete', 'lead.distribute',

@@ -170,6 +170,16 @@ class BookingLog extends Model
                 'assigned_at' => now(),
             ]);
         });
+
+        // Phase 6.29 — auto tạo Luồng 1 cho lead khi có booking_log đầu tiên.
+        static::created(function (self $log) {
+            if (! $log->lead) return;
+            try {
+                app(\App\Services\LeadFlowManager::class)->autoCreateFlow1($log->lead->fresh());
+            } catch (\Throwable $e) {
+                \Log::warning('autoCreateFlow1 failed', ['lead_id' => $log->lead_id, 'err' => $e->getMessage()]);
+            }
+        });
     }
 
     /**

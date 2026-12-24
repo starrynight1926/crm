@@ -362,6 +362,48 @@ Nguyên tắc UPS: sale cũ **giữ nguyên vị trí** trong vòng chia (không
 - [ ] Manual QA: toggle UI, modal từ booking chờ duyệt, 3 nút admin, audit log filter, sync sbooking.
 - [ ] Ghi `result.md`.
 
+## Phase 6.29 — Luồng phụ trách + Search SĐT trùng + Audit edit lead
+
+**Mục tiêu:** 1 khách có thể thuộc nhiều "Luồng phụ trách" (owner + tele + reception). Luồng 1 auto sinh từ booking đầu, Luồng 2+ do CM cơ sở chia thêm. Mọi edit lead → log. Search SĐT trùng → disable form + nút "Đặt hẹn ngay".
+
+### 6.29.a — Migration
+- [ ] `lead_flows(id, lead_id, flow_no, created_at, created_by_id nullable)` — unique(lead_id, flow_no).
+- [ ] `lead_flow_assignees(id, flow_id, user_id, role enum[owner|tele|reception])` — unique(flow_id, role).
+- [ ] Permission mới: `lead.flow_grant` (CM cơ sở + Admin).
+
+### 6.29.b — Model & relations
+- [ ] `LeadFlow`: belongsTo Lead, hasMany assignees, belongsTo creator (nullable).
+- [ ] `LeadFlowAssignee`: belongsTo flow, belongsTo user.
+- [ ] `Lead::flows()`, `Lead::allAssignees()` (user_id DISTINCT across all flows).
+- [ ] `User::accessibleLeads()` scope: own + có mặt trong `lead_flow_assignees`.
+
+### 6.29.c — Service `LeadFlowManager`
+- [ ] `autoCreateFlow1(Lead $lead)`: gọi khi booking_log đầu tiên tạo; set owner = `leads.owner_id`, tele = booking creator tele, reception = booking creator reception. Idempotent (không tạo trùng Luồng 1).
+- [ ] `addFlow(Lead $lead, User $cm, User $tele, User $reception, string $reason)`: chỉ CM cơ sở khách đã khám (hoặc Admin) → tạo flow mới `flow_no = max+1`, assignees + AuditLog + log.
+- [ ] Guard: tele + reception cùng facility với CM; khách phải có booking ở cơ sở CM.
+
+### 6.29.d — Search SĐT trùng
+- [ ] Route `GET /api/leads/search-by-phone?phone=...` → trả lead gần nhất match + sale phụ trách.
+- [ ] Form tạo lead (Livewire) — khi blur SĐT: gọi API, nếu trùng → set `$duplicateLead`, disable input, hiện card khách cũ + nút "Đặt hẹn ngay" (→ `/leads/{id}/booking/create`).
+
+### 6.29.e — UI tab Luồng phụ trách
+- [ ] Trong lead detail: tab "Luồng phụ trách" hiện danh sách luồng + người trong mỗi luồng.
+- [ ] Nút "Thêm luồng" (chỉ hiện với CM cơ sở khách đã khám + Admin): modal chọn 1 tele + 1 reception cùng cơ sở CM + lý do.
+- [ ] Nhãn Luồng 1 không hiện "Thêm bởi"; Luồng 2+ hiện "Thêm bởi CM X ngày Y".
+
+### 6.29.f — UI tab Lịch sử & audit mọi edit
+- [ ] Hook `Lead::updated` → diff dirty fields → `AuditLog::record('update_lead', ['lead_id'=>.., 'changes'=>[field=>[old,new]]])`.
+- [ ] Tab "Lịch sử": query `audit_logs where action IN ('update_lead','reassign_lead','grant_flow') AND payload.lead_id = id` → hiện dạng `ngày giờ — user — hành động — từ X thành Y`.
+
+### 6.29.g — Permission & seeder
+- [ ] Attach `lead.flow_grant` vào role Admin + CM cơ sở.
+- [ ] Sale được chia (có mặt trong bất kỳ luồng nào) → edit + tạo booking bình thường, KHÔNG được đổi owner.
+
+### 6.29.h — Test + QA
+- [ ] Unit: `LeadFlowManager::autoCreateFlow1` idempotent; `addFlow` reject khi khác facility.
+- [ ] Feature: search SĐT trùng trả đúng khách; CM add luồng → sale mới thấy lead trong DS; sale không được chia → không thấy.
+- [ ] Manual QA + ghi `result.md`.
+
 ## Phase 7 — Ads API + hoàn thiện
 - [ ] Màn 14 đầy đủ: kết nối Facebook Lead Form / TikTok / Google Ads, sync định kỳ
 - [ ] Seed ~200–300k lead giả, test index/pagination/aggregate ở quy mô thật, tune query

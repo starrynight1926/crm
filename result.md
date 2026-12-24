@@ -2,6 +2,43 @@
 
 > Làm xong phase nào ghi vào đây: ngày hoàn thành, việc đã làm, việc dời lại/chưa xong, ghi chú & quyết định phát sinh. Mẫu bên dưới.
 
+## 2026-12-24 — Phase 6.29 Luồng phụ trách + Search SĐT trùng + Audit edit ✅
+
+**Bối cảnh**: 1 khách khám nhiều lần, có nhiều sale tele/tiếp đón theo đợt. CM cơ sở cần chia thêm luồng mới (không đè luồng cũ). Mọi chỉnh sửa thông tin khách cần log để truy vết.
+
+### Đã làm
+- **Migration** `2026_12_24_100000_phase_6_29_lead_flows`:
+  - `lead_flows(id, lead_id, flow_no, created_by_id, reason, timestamps)` — unique(lead_id, flow_no), null created_by_id = auto.
+  - `lead_flow_assignees(id, flow_id, user_id, role enum[owner|tele|reception], timestamps)` — unique(flow_id, role).
+- **Model** `LeadFlow` + `LeadFlowAssignee`; `Lead::flows()` + `allAssigneeUserIds()`.
+- **Service** `App\Services\LeadFlowManager`:
+  - `autoCreateFlow1(Lead)` — idempotent, chạy khi booking_log đầu tiên tạo (hook `BookingLog::created`). Lấy owner từ `leads.owner_id`, tele từ booking_log type='tu_van', reception từ type='kham_ls'.
+  - `addFlow(Lead, actor, tele, reception, reason)` — guard: Admin bypass; CM phải cùng facility với khách đã khám + tele/reception cùng facility CM; reason required; tele≠reception. Audit log `lead_flow_created`.
+- **Search SĐT trùng** trong `lead-form.blade.php`:
+  - Hook `updatedPhone()` → check `Lead::where('phone', normalized)` → set `$duplicateLeadInfo` (mã KH, tên, SĐT masked, sale phụ trách).
+  - Card vàng dưới input SĐT hiện info + nút "📅 Đặt hẹn ngay" → `leads.show#booking`. Nếu lead ngoài scope hiện ghi chú liên hệ CM.
+- **UI tab Luồng phụ trách** (`/leads/{lead}/flows`): 1 card/luồng, Luồng 1 không có "Thêm bởi", Luồng 2+ có creator + reason. Form "Thêm luồng" chỉ hiện khi `canAddFlow()` (CM cùng facility khách khám, hoặc Admin). Select tele + reception lọc theo facility CM.
+- **UI tab Lịch sử** (`/leads/{lead}/history`): query audit_logs where entity=Lead và action ∈ {update_lead, reassign_lead, lead_flow_created, view_phone}. Hiện diff field "Sửa thông tin": "X → Y".
+- **Audit mọi edit**: hook `Lead::updated` diff 14 field tracked (name, phone, note, address, birthday, medical_history, occupation, cccd_number, region, classification, status_1, status_2, service_name, potential_service) → `AuditLog::record('update_lead', ...)`.
+- **Permission** `lead.flow_grant`: seed vào role Admin + Manager (CM cơ sở).
+- **Button** "🔀 Luồng phụ trách" + "📜 Lịch sử" vào lead-form (cùng chỗ nút Đổi người tiếp đón).
+- **Test** `tests/Feature/LeadFlowManagerTest.php` — 7/7 PASS: auto flow 1 idempotent, CM cùng facility được add, khác facility bị chặn, tele khác facility bị chặn, Admin bypass, reason required, tele≠reception.
+- **Migrate + seed MySQL** production local: `php artisan migrate --force` + `db:seed PermissionSeeder` + `db:seed RolePermissionSyncSeeder` — OK.
+
+### Quyết định thiết kế
+- Dùng từ "Luồng" (user yêu cầu), không "đồng phụ trách" (máy móc).
+- Luồng 1 auto thay vì bắt tạo tay: lấy từ data đã có (owner + booking_log đầu).
+- Chỉ "thêm luồng", không có revoke/sửa luồng cũ (per yêu cầu "không chia lại").
+- CM cơ sở = role `Manager` (facility-level). `Admin cơ sở`/`DM HCM` KHÔNG có quyền (per rule "admin vận hành không có quyền").
+- Audit log diff field tracked limited 14 field — không log system field (owner_id, booking_status, pipeline_phase vì đã có hook riêng).
+
+### Chưa làm / dời lại
+- Query "Danh sách khách hàng của tôi" mở rộng để include khách qua luồng — hiện mới query từ owner_id. Cần patch `Lead::visibleTo()` hoặc tạo scope `accessibleByFlow($user)`. Dời sang khi user test thấy cần (chưa chắc Dashboard đang dùng query nào).
+- UI không hiện danh sách facility khách đã khám — có thể thêm vào search card nếu cần.
+- Manual QA end-to-end chưa làm (test đã PASS code path, user chạy tay sau).
+
+
+
 ## 2026-09-30 — Simple Booking (nháp lịch đặt kiểu Excel) ✅
 
 **Bối cảnh**: rule "phải có call thành công trước khi booking" (commit a6cf686, `Lead::canCreateBooking`) đúng cho luồng chuẩn nhưng cản lễ tân/telesale nhập bù, khách vãng lai. User yêu cầu 1 trang `/simple-booking` giống Excel: ai trong scope cơ sở cũng nhập/sửa được, KHÔNG chặn, chỉ đánh dấu 🟢🟡🔴 để dọn dần.

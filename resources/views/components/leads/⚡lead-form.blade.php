@@ -137,6 +137,38 @@ new class extends Component
 
     public ?int $duplicateLeadId = null;
 
+    /**
+     * Phase 6.29 — Thông tin khách cũ hiện ra khi SĐT nhập vào đã tồn tại.
+     * Format: ['id', 'code', 'name', 'phone_masked', 'owner_name']
+     */
+    public ?array $duplicateLeadInfo = null;
+
+    /** Phase 6.29 — hook SĐT: check trùng → điền duplicateLeadInfo + lock form. */
+    public function updatedPhone(mixed $value): void
+    {
+        $this->duplicateLeadInfo = null;
+        $this->duplicateLeadId = null;
+
+        $normalized = \App\Models\Lead::normalizePhone((string) $value);
+        if (! $normalized) return;
+
+        // Khi đang edit lead → bỏ qua chính nó.
+        $existing = \App\Models\Lead::where('phone', $normalized)
+            ->when($this->lead, fn ($q) => $q->where('id', '!=', $this->lead->id))
+            ->first();
+        if (! $existing) return;
+
+        $this->duplicateLeadId = $existing->isVisibleTo(auth()->user()) ? $existing->id : null;
+        $this->duplicateLeadInfo = [
+            'id' => $existing->id,
+            'code' => $existing->code,
+            'name' => $existing->name,
+            'phone_masked' => \App\Models\Lead::maskPhone($existing->phone),
+            'owner_name' => $existing->owner?->name ?? '—',
+            'visible' => $this->duplicateLeadId !== null,
+        ];
+    }
+
     // ============================================================
     // Phase 6.21 — Customer Flow 7 phase state + methods (2026-07-30)
     // ============================================================
@@ -2749,6 +2781,21 @@ new class extends Component
                     🔄 Đổi người tiếp đón
                 </a>
             @endif
+            {{-- Phase 6.29 — tab Luồng phụ trách (mở riêng ra view flows). --}}
+            @if ($lead?->exists)
+                <a href="{{ route('leads.flows', $lead) }}"
+                   class="flex items-center gap-2 text-sm font-semibold text-emerald-700 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-4 py-2.5 rounded-md"
+                   title="Xem và thêm luồng phụ trách (CM cơ sở)">
+                    🔀 Luồng phụ trách
+                </a>
+            @endif
+            @if ($lead?->exists)
+                <a href="{{ route('leads.history', $lead) }}"
+                   class="flex items-center gap-2 text-sm font-semibold text-slate-700 border border-slate-200 bg-slate-50 hover:bg-slate-100 px-4 py-2.5 rounded-md"
+                   title="Xem lịch sử thao tác lead">
+                    📜 Lịch sử
+                </a>
+            @endif
             <a href="{{ $lead ? route('leads.show', $lead) : (auth()->user()->hasPermission('lead.view') ? route('leads.index') : route('dashboard')) }}" class="text-sm font-semibold text-ink/60 border border-gold-200 px-5 py-2.5 rounded-md hover:bg-gold-50">Hủy</a>
             {{-- 2026-08-09: đổi "Đặt booking" (chuyển tab nội bộ) → "Mở PM Booking" (mở tab mới sang sbooking).
                  Sbooking dùng session riêng, session SCRM không share — nếu user chưa login sbooking sẽ vào form login (username khớp SCRM sau refactor 2026-08-09). --}}
@@ -3170,6 +3217,27 @@ new class extends Component
                                 x-on:blur="let v = $event.target.value.replace(/\D+/g,''); if (v.startsWith('84') && v.length === 11) v = '0' + v.slice(2); if (v.length === 9 && !v.startsWith('0')) v = '0' + v; if (v !== $event.target.value) { $event.target.value = v; $wire.set('phone', v); }"
                                 class="w-full border rounded-md px-3 py-2.5 text-sm font-mono focus:outline-none {{ $errors->has('phone') ? 'border-red-400 bg-red-50 focus:border-red-500' : 'border-gold-200 focus:border-gold-500' }}">
                             @error('phone')<p class="text-xs text-red-600 mt-1">{{ $message }}</p>@enderror
+
+                            {{-- Phase 6.29 — SĐT trùng: hiện card khách cũ + nút Đặt hẹn ngay --}}
+                            @if ($duplicateLeadInfo && ! $lead)
+                                <div class="mt-2 p-3 border border-amber-300 bg-amber-50 rounded-md text-sm">
+                                    <div class="font-semibold text-amber-900 mb-1">⚠ SĐT đã tồn tại — không tạo lead mới</div>
+                                    <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-ink/85">
+                                        <div><span class="text-ink/60">Mã KH:</span> <b>{{ $duplicateLeadInfo['code'] ?? '—' }}</b></div>
+                                        <div><span class="text-ink/60">Tên:</span> <b>{{ $duplicateLeadInfo['name'] ?? '—' }}</b></div>
+                                        <div><span class="text-ink/60">SĐT:</span> <span class="font-mono">{{ $duplicateLeadInfo['phone_masked'] }}</span></div>
+                                        <div><span class="text-ink/60">Sale phụ trách:</span> <b>{{ $duplicateLeadInfo['owner_name'] }}</b></div>
+                                    </div>
+                                    @if ($duplicateLeadInfo['visible'])
+                                        <a href="{{ route('leads.show', $duplicateLeadInfo['id']) }}#booking"
+                                           class="inline-block mt-2 px-3 py-1.5 bg-gold-600 text-white text-xs font-semibold rounded hover:bg-gold-700">
+                                            📅 Đặt hẹn ngay
+                                        </a>
+                                    @else
+                                        <div class="mt-2 text-xs text-ink/60 italic">Khách này ngoài phạm vi của bạn — liên hệ CM để xử lý.</div>
+                                    @endif
+                                </div>
+                            @endif
                         </div>
                         <div>
                             <label class="block text-sm font-medium mb-1.5">Ngày thu thập <span class="text-red-500">*</span></label>

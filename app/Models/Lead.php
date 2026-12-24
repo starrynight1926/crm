@@ -555,6 +555,28 @@ class Lead extends Model
                 $lead->bumpMktRecallOnAssign();
             }
         });
+
+        // Phase 6.29 — Audit mọi thay đổi field thông tin khách của lead.
+        // Log vào audit_logs với action='update_lead' kèm diff từng field.
+        static::updated(function (Lead $lead) {
+            $tracked = [
+                'name', 'phone', 'note', 'address', 'birthday', 'medical_history',
+                'occupation', 'cccd_number', 'region', 'classification',
+                'status_1', 'status_2', 'service_name', 'potential_service',
+            ];
+            $changes = [];
+            foreach ($tracked as $field) {
+                if ($lead->wasChanged($field)) {
+                    $changes[$field] = [
+                        'old' => $lead->getOriginal($field),
+                        'new' => $lead->getAttribute($field),
+                    ];
+                }
+            }
+            if (! empty($changes)) {
+                AuditLog::record('update_lead', $lead, ['changes' => $changes]);
+            }
+        });
     }
 
     // ---------- B1d: MKT recall helpers ----------
@@ -1186,6 +1208,19 @@ class Lead extends Model
     public function bookingLogs(): HasMany
     {
         return $this->hasMany(BookingLog::class);
+    }
+
+    // Phase 6.29 — Luồng phụ trách
+    public function flows(): HasMany
+    {
+        return $this->hasMany(LeadFlow::class)->orderBy('flow_no');
+    }
+
+    /** Tất cả user_id đang có mặt trong bất kỳ luồng nào (unique). */
+    public function allAssigneeUserIds(): array
+    {
+        return LeadFlowAssignee::whereIn('flow_id', $this->flows()->pluck('id'))
+            ->pluck('user_id')->unique()->values()->all();
     }
 
     // ---- Helpers ----
