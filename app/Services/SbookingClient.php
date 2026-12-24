@@ -535,4 +535,28 @@ class SbookingClient
             return false;
         }
     }
+
+    /**
+     * Phase 6.29 fix — fetch state của 1 booking từ sbooking để verify trước khi CRM auto-hủy.
+     * Trả array ['trang_thai' => .., 'trang_thai_khach' => ..] hoặc null nếu lỗi/không tồn tại.
+     */
+    public function fetchOne(int $sbookingId): ?array
+    {
+        $token = config('services.booking.api_token');
+        $baseUrl = rtrim(config('services.booking.api_url') ?: '', '/');
+        if (! $token || ! $baseUrl) return null;
+        try {
+            $resp = Http::withToken($token)->connectTimeout(3)->timeout(10)->acceptJson()
+                ->get($baseUrl . '/bookings/' . $sbookingId);
+            if (! $resp->successful()) return null;
+            $data = $resp->json('data') ?? $resp->json();
+            if (! is_array($data)) return null;
+            return [
+                'trang_thai' => $data['trang_thai'] ?? null,
+                'trang_thai_khach' => $data['trang_thai_khach'] ?? null,
+            ];
+        } catch (Throwable $e) {
+            return null;
+        }
+    }
 }
