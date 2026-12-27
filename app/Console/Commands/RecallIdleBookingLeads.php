@@ -13,11 +13,11 @@ use Illuminate\Console\Command;
  *  - Không có lịch đặt (booking_status != booked, khach_da_toi, khach_toi_tre, da_xong)
  *  → recall về kho team booking (owner_id = null, pool_level = TEAM), chờ CM booking chia tay khác.
  *
- * Chạy: php artisan leads:recall-idle-booking-hcm --days=1
+ * Bật/tắt, số ngày, chi nhánh: Cài đặt Vận hành. Chạy tay kèm --days thì chạy cả khi đang tắt.
  */
 class RecallIdleBookingLeads extends Command
 {
-    protected $signature = 'leads:recall-idle-booking-hcm {--days=1 : Số ngày idle tối đa} {--branch=branch-hcm : Code branch áp dụng}';
+    protected $signature = 'leads:recall-idle-booking-hcm {--days= : Số ngày idle tối đa (bỏ trống = theo Cài đặt)} {--branch= : Code branch áp dụng (bỏ trống = theo Cài đặt)}';
 
     protected $description = 'Recall lead phase Booking bị idle (không update + không đặt lịch) sau N ngày về kho team booking.';
 

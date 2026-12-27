@@ -2,6 +2,12 @@
 
 > Làm xong phase nào ghi vào đây: ngày hoàn thành, việc đã làm, việc dời lại/chưa xong, ghi chú & quyết định phát sinh. Mẫu bên dưới.
 
+## 2026-12-27 — Trả ngưỡng thu hồi lead về thật, sửa nút tắt thu hồi HCM 🟢
+
+- `leads:recall-by-columns`: lịch chạy còn để ngưỡng test 5 phút từ 07/09. Trả về 1 ngày / 3 ngày, chạy mỗi giờ như thiết kế gốc.
+- `leads:recall-idle-booking-hcm`: option có sẵn giá trị mặc định nên nút tắt, số ngày và chi nhánh trong Cài đặt Vận hành không có tác dụng. Bỏ mặc định, giờ theo Cài đặt.
+- Test: `RecallScheduleTest`. Không có migration.
+
 ## 2026-12-27 — Sửa cách tính phòng còn chỗ và giờ trống 🟢
 
 **Bối cảnh**: user nghi số phòng + giờ trống sai. Đúng: sbooking có 4 cách đếm khác nhau, API cho CRM chỉ đếm booking trùng đúng giờ bắt đầu. Giờ dồn về `App\Services\PhongTrong` bên sbooking (xem `result.md` bên đó). Không có migration.
