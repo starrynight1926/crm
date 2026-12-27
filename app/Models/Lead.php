@@ -22,7 +22,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'potential_service',
     // Phase 6.6
     'source_group', 'approval_status', 'approval_by', 'approved_at',
-    'overdue_marked_at', 'recall_at', 'mkt_recall_at', 'is_permanent_assignment', 'skip_recall',
+    'overdue_marked_at', 'recall_at', 'is_permanent_assignment', 'skip_recall',
     'booking_status', 'booking_ma', 'booked_at',
     // Phase 6.8
     'pipeline_phase', 'pipeline_status',
@@ -125,46 +125,25 @@ class Lead extends Model
         self::SOURCE_HL => 'HL',
     ];
 
-    // B4 rev 2026-08-14 (per ma trận vai trò) — 3 luồng ownership:
-    //   UPS-based:   hệ thống tự chia sale theo UPS list (round-robin).
-    //   CM-assigned: CM (Chuyên môn) nhập & chia tay cho tư vấn viên cụ thể (KHÔNG qua UPS).
-    //   Self-owned:  ai tạo lead = sale phụ trách luôn.
-    // 2026-08-15: WI removed — khách tự tới, không chia leads, chỉ nhập liệu + check-in.
-    // UPS-based hiện chỉ MKT (Marketing) qua Trực Page/Admin cơ sở up.
-    public const SOURCES_UPS_BASED = [
-        self::SOURCE_MKT,
-    ];
-    public const SOURCES_CM_ASSIGNED = [
-        self::SOURCE_BDM, self::SOURCE_BOD,
-    ];
-    public const SOURCES_SELF_OWNED = [
-        self::SOURCE_MKT_BR, self::SOURCE_SA, self::SOURCE_BA, self::SOURCE_HL,
-    ];
-
-    // Cột "Nguyên tắc chia lại số" trong ma trận — SA, BOD, WI, HL không thu hồi tự động.
-    // 2026-11-10: thêm WI + HL — khách đã đến quầy / đã gọi vào thì không có khái niệm "giật về kho".
-    public const SOURCES_NO_RECALL = [
-        self::SOURCE_SA, self::SOURCE_BOD, self::SOURCE_WI, self::SOURCE_HL,
-    ];
-
+    // Cách chia, đội nhận, thu hồi của từng nguồn: cấu hình ở SourceFlow (Thiết lập > Sơ đồ luồng theo nguồn).
     public static function isUpsBasedSource(?string $source): bool
     {
-        return in_array($source, self::SOURCES_UPS_BASED, true);
+        return SourceFlow::for($source)->distribute_mode === SourceFlow::MODE_UPS;
     }
 
     public static function isCmAssignedSource(?string $source): bool
     {
-        return in_array($source, self::SOURCES_CM_ASSIGNED, true);
+        return SourceFlow::for($source)->distribute_mode === SourceFlow::MODE_MANAGER;
     }
 
     public static function isSelfOwnedSource(?string $source): bool
     {
-        return in_array($source, self::SOURCES_SELF_OWNED, true);
+        return SourceFlow::for($source)->distribute_mode === SourceFlow::MODE_SELF;
     }
 
     public static function isRecallableSource(?string $source): bool
     {
-        return ! in_array($source, self::SOURCES_NO_RECALL, true);
+        return SourceFlow::for($source)->recall_enabled;
     }
 
     public function sourceGroupCode(): string
@@ -210,15 +189,10 @@ class Lead extends Model
             : 'lead.update_sale';
     }
 
-    /**
-     * True nếu lead thuộc nhóm nguồn "sale nhận trực tiếp" (không qua team booking):
-     * BOD / SA / BA (lối tắt qua CM Sale) + WI (walk-in).
-     */
+    /** True nếu nguồn giao thẳng cho đội Sale, không qua team booking. */
     public function isDirectSaleSource(): bool
     {
-        return in_array($this->source_group, [
-            self::SOURCE_BOD, self::SOURCE_SA, self::SOURCE_BA, self::SOURCE_WI,
-        ], true);
+        return SourceFlow::for($this->source_group)->first_team === self::PHASE_SALE;
     }
 
     /**
@@ -358,9 +332,9 @@ class Lead extends Model
 
         $phase = self::PHASES[$this->pipeline_phase] ?? $this->pipeline_phase;
         if ($this->pipeline_status === self::PSTATUS_WAITING) {
-            // 2026-08-09: MKT/MKT_BR/BDM mode pool → chờ tele nhặt/cập nhật (không còn CM booking chia trong flow mới).
+            // 2026-08-09: nguồn vào đội Tele, mode pool → chờ tele nhặt/cập nhật (không còn CM booking chia trong flow mới).
             if ($this->pipeline_phase === self::PHASE_BOOKING
-                && in_array($this->source_group, [self::SOURCE_MKT, self::SOURCE_MKT_BR, self::SOURCE_BDM], true)) {
+                && SourceFlow::for($this->source_group)->first_team === self::PHASE_BOOKING) {
                 $statusLabel = 'Chờ tele cập nhật';
             } else {
                 $statusLabel = $this->pipeline_phase === self::PHASE_BOOKING
@@ -403,16 +377,7 @@ class Lead extends Model
     /** Suy ra phase/status khởi tạo cho lead mới dựa trên source_group + owner_id. */
     public static function initialPipelineFor(?string $sourceGroup, ?int $ownerId): array
     {
-        // Nhóm 1 (MKT / MKT_BR / BDM) → vào kho booking.
-        // 2026-08-09: MKT_BR đi cùng luồng MKT (auto MKT List UPS).
-        if (in_array($sourceGroup, [self::SOURCE_MKT, self::SOURCE_MKT_BR, self::SOURCE_BDM], true)) {
-            return [self::PHASE_BOOKING, $ownerId ? self::PSTATUS_IN_CARE : self::PSTATUS_WAITING];
-        }
-        // Nhóm direct sale (BOD / SA / BA / WI): sale nhận trực tiếp.
-        // Có owner → sale/in_care; chưa có → sale/waiting (chờ CM sale chia).
-        return $ownerId
-            ? [self::PHASE_SALE, self::PSTATUS_IN_CARE]
-            : [self::PHASE_SALE, self::PSTATUS_WAITING];
+        return [SourceFlow::for($sourceGroup)->first_team, $ownerId ? self::PSTATUS_IN_CARE : self::PSTATUS_WAITING];
     }
 
     // Phase 6.6+ — trạng thái đặt lịch booking (khách đồng ý gặp)
@@ -426,6 +391,15 @@ class Lead extends Model
     public const BOOKING_KHACH_TOI_TRE = 'khach_toi_tre';
     public const BOOKING_KHACH_HUY = 'khach_huy';
     public const BOOKING_DA_XONG = 'da_xong';
+
+    /** Lịch đang chờ: không bao giờ thu hồi khách. */
+    public const BOOKING_WAITING = [self::BOOKING_CHO_DUYET, self::BOOKING_RESCHEDULED];
+
+    /** Lịch còn hiệu lực. */
+    public const BOOKING_ACTIVE = [
+        self::BOOKING_CHO_DUYET, self::BOOKING_BOOKED, self::BOOKING_RESCHEDULED,
+        self::BOOKING_KHACH_DA_TOI, self::BOOKING_KHACH_TOI_TRE, self::BOOKING_DA_XONG,
+    ];
 
     public const BOOKING_STATUSES = [
         self::BOOKING_NOT_BOOKED    => 'Chưa đặt',
@@ -480,7 +454,6 @@ class Lead extends Model
             'approved_at' => 'datetime',
             'overdue_marked_at' => 'datetime',
             'recall_at' => 'datetime',
-            'mkt_recall_at' => 'datetime',
             'is_permanent_assignment' => 'boolean',
             'booked_at' => 'datetime',
             'past_org_unit_ids' => 'array',
@@ -540,19 +513,6 @@ class Lead extends Model
                     'user_id' => $lead->owner_id,
                     'assigned_at' => now(),
                 ]);
-                $lead->bumpMktRecallOnAssign();
-            }
-        });
-
-        // B1d (2026-08-14) — MKT recall: khi lead nguồn MKT được gán/hủy owner
-        // thì set/clear mkt_recall_at tương ứng.
-        static::updated(function (Lead $lead) {
-            if (! $lead->wasChanged('owner_id')) return;
-            if ($lead->source_group !== self::SOURCE_MKT) return;
-            if ($lead->owner_id === null) {
-                $lead->newQuery()->whereKey($lead->id)->update(['mkt_recall_at' => null]);
-            } else {
-                $lead->bumpMktRecallOnAssign();
             }
         });
 
@@ -577,39 +537,6 @@ class Lead extends Model
                 AuditLog::record('update_lead', $lead, ['changes' => $changes]);
             }
         });
-    }
-
-    // ---------- B1d: MKT recall helpers ----------
-
-    /** Vừa gán sale MKT → deadline 1 ngày để ghi cuộc gọi.
-     *  Không rút ngắn nếu đã có deadline xa hơn (VD ownership transfer sau khi tạo booking). */
-    public function bumpMktRecallOnAssign(): void
-    {
-        if ($this->source_group !== self::SOURCE_MKT) return;
-        $target = now()->addDay();
-        if (! $this->mkt_recall_at || $this->mkt_recall_at->lt($target)) {
-            $this->newQuery()->whereKey($this->id)->update(['mkt_recall_at' => $target]);
-        }
-    }
-
-    /** Vừa ghi cuộc gọi → deadline 3 ngày để tiến triển phân loại/kết quả. */
-    public function bumpMktRecallOnCall(): void
-    {
-        if ($this->source_group !== self::SOURCE_MKT || $this->owner_id === null) return;
-        $target = now()->addDays(3);
-        if (! $this->mkt_recall_at || $this->mkt_recall_at->lt($target)) {
-            $this->newQuery()->whereKey($this->id)->update(['mkt_recall_at' => $target]);
-        }
-    }
-
-    /** Vừa tạo booking → deadline 30 ngày để lịch tiến triển. */
-    public function bumpMktRecallOnBooking(): void
-    {
-        if ($this->source_group !== self::SOURCE_MKT || $this->owner_id === null) return;
-        $target = now()->addDays(30);
-        if (! $this->mkt_recall_at || $this->mkt_recall_at->lt($target)) {
-            $this->newQuery()->whereKey($this->id)->update(['mkt_recall_at' => $target]);
-        }
     }
 
     /** Danh sách nguồn user hiện tại được phép chọn khi tạo lead. */
@@ -741,6 +668,16 @@ class Lead extends Model
     }
 
     /** Phase 6.24 — cây Kho số (pool_units) thay cho org_unit ở khía cạnh "kho lead". */
+    /** Tên kho lead đang nằm, đúng tên tab ở màn Kho lead. VD: "kho cơ sở CS1: 59 Ngô Thì Nhậm". */
+    public function poolLabel(): string
+    {
+        if ($this->pool_level === self::POOL_COMMON) return 'kho công ty';
+        if ($this->pool_level === self::POOL_PERSONAL) return 'kho cá nhân';
+        $kind = ['branch' => 'kho địa điểm', 'facility' => 'kho cơ sở', 'department' => 'kho phòng ban'][$this->poolUnit?->kind] ?? 'kho';
+
+        return trim($kind . ' ' . ($this->poolUnit?->name ?? $this->orgUnit?->name));
+    }
+
     public function poolUnit(): BelongsTo
     {
         return $this->belongsTo(PoolUnit::class);
@@ -918,6 +855,22 @@ class Lead extends Model
         return self::CLASSIFICATIONS[$this->classification] ?? $this->classification;
     }
 
+    /** Tìm khách theo tên, SĐT (cả vài số cuối), mã KH hoặc mã booking. Dùng chung cho mọi bảng khách. */
+    public function scopeSearch(Builder $query, string $term): Builder
+    {
+        $needle = trim($term);
+        if ($needle === '') return $query;
+        // Người dùng hay gõ "0912 345 678", "+84..." hoặc chỉ vài số cuối.
+        $digits = preg_match('/^[\d\s.+()-]+$/', $needle) ? preg_replace('/\D+/', '', $needle) : '';
+        $phone = self::normalizePhone($digits) ?? $digits;
+
+        return $query->where(fn ($q) => $q
+            ->where('name', 'like', "%{$needle}%")
+            ->orWhere('code', 'like', "%{$needle}%")
+            ->when($phone !== '', fn ($qq) => $qq->orWhere('phone', 'like', "%{$phone}%"))
+            ->orWhereHas('bookingLogs', fn ($bl) => $bl->where('sbooking_booking_ma', 'like', "%{$needle}%")));
+    }
+
     /**
      * Data scope: user thấy lead khi lead thuộc org_unit trong phạm vi được cấp,
      * hoặc chính mình là người giữ/người nhận (scope self).
@@ -929,7 +882,7 @@ class Lead extends Model
         //   receiver/past-handler; các nhánh org_unit thông thường bị loại. Áp dụng ngoài
         //   nhánh chính để không lộ qua whereIn(org_unit_id).
         $canSeeSelfOwned = $user->hasPermission('lead.view_self_owned');
-        $selfOwnedSources = self::SOURCES_SELF_OWNED;
+        $selfOwnedSources = SourceFlow::sourcesWithMode(SourceFlow::MODE_SELF);
         if (! $canSeeSelfOwned) {
             $query->where(function (Builder $gate) use ($user, $selfOwnedSources) {
                 $gate->whereNotIn('source_group', $selfOwnedSources)
@@ -958,11 +911,13 @@ class Lead extends Model
             //   TRƯỚC: whereNull('org_unit_id') → CM HN nhìn cả kho chung ĐN/HCM.
             //   SAU:  chỉ thấy lead POOL_COMMON nằm trong pool_unit_id user có scope
             //          (visiblePoolUnitIds đã bung subtree theo mapping org_pool_map).
-            //   Lead POOL_COMMON pool_unit_id=NULL (chưa gán kho nào) — không ai thấy
-            //   tới khi được gán vào 1 pool cơ sở cụ thể.
             if ($canSeePool && $poolUnitIds !== []) {
                 $q->orWhere(fn (Builder $sub) => $sub->where('pool_level', self::POOL_COMMON)
                     ->whereIn('pool_unit_id', $poolUnitIds));
+            }
+            // Kho công ty chưa gán cơ sở: chỉ người có phạm vi cả công ty thấy, để lead không mất hút.
+            if ($canSeePool && $user->coversCompany()) {
+                $q->orWhere(fn (Builder $sub) => $sub->where('pool_level', self::POOL_COMMON)->whereNull('pool_unit_id'));
             }
             // Kho chung phòng/team: thành viên (org của mình + cấp cha) thấy được, dù scope self.
             // 2026-09-04: gate bằng lead.view_team_pool — chỉ CM sale / Manager thấy, sale HC không.
@@ -1175,25 +1130,6 @@ class Lead extends Model
 
     public const CF_ROLLBACK_PERM = 'phase.rollback';
 
-    public const CF_START_PHASE_BY_SOURCE = [
-        self::SOURCE_MKT    => 1,
-        // 2026-08-18: SA/BA/MKT_BR đều là "Sale/Tele tự tạo + tự làm A→Z tới Booking"
-        // → cả 3 đều bulk-open 1..3 (Tạo mới+Chia · Gọi · Booking) cho một phát điền + lưu.
-        // Trước: SA=1 (chỉ phase 1 sáng), BA=2 (1,2 sáng), MKT_BR=3 — không nhất quán.
-        self::SOURCE_MKT_BR => 3,
-        self::SOURCE_BA     => 3,
-        self::SOURCE_SA     => 3,
-        self::SOURCE_BDM    => 1,
-        self::SOURCE_BOD    => 1,
-        // 2026-08-19: WI (Walk-in) — khách tự đến quầy, KHÔNG cần Tele gọi. Người nhập
-        //   (lễ tân / admin cơ sở) tạo booking luôn → Admin duyệt gắn sale tiếp đón.
-        //   Bulk-open 1..3 giống SA/BA để 1 lần lưu chốt cả 3 phase, phase 2 auto-close rỗng.
-        self::SOURCE_WI     => 3,
-        // 2026-09-11: HL (Hotline) — Sale trực hotline = tele + tiếp đón luôn (self-owned).
-        //   Bulk-open 1..3 giống SA/BA để nhập KH + tạo booking trong 1 lần lưu.
-        self::SOURCE_HL     => 3,
-    ];
-
     // ---- Relations ----
     public function phaseClosures(): HasMany
     {
@@ -1228,7 +1164,13 @@ class Lead extends Model
     /** Phase cao nhất được chốt khi user tạo lead bấm "Lưu — chốt N phase". */
     public function startPhase(): int
     {
-        return self::CF_START_PHASE_BY_SOURCE[$this->source_group] ?? 1;
+        return self::startPhaseFor($this->source_group);
+    }
+
+    /** Nguồn "nhập một lần" mở thông tới khâu Đặt lịch, còn lại chốt từng khâu. */
+    public static function startPhaseFor(?string $source): int
+    {
+        return SourceFlow::for($source)->one_save ? self::CF_PHASE_BOOKING : self::CF_PHASE_NEW;
     }
 
     /** Phase thấp nhất mở thông khi bulk edit lần đầu. Khách quay lại: 2 (nếu start ≥ 2). */
@@ -1422,13 +1364,12 @@ class Lead extends Model
 
     /**
      * Booking chỉ được ghi khi:
-     *  - Nguồn Walk-in (khách tự đến, không cần cuộc gọi trước), HOẶC
+     *  - Nguồn không bắt gọi trước (mặc định Walk-in: khách tự đến), HOẶC
      *  - Đã có ≥1 call_log status "Thành công" (rule 2026-09-19).
-     * Áp cho mọi nguồn còn lại (MKT/MKT_BR/BDM/BOD/SA/BA/HL).
      */
     public function canCreateBooking(): bool
     {
-        if ($this->source_group === self::SOURCE_WI) return true;
+        if (! SourceFlow::for($this->source_group)->need_call) return true;
         return $this->callLogs()->where('status', CallLog::STATUS_THANH_CONG)->exists();
     }
 

@@ -78,7 +78,7 @@ class extends Component {
     }
 }; ?>
 
-<div class="max-w-6xl mx-auto px-6 py-8">
+<div>
     <div class="mb-6">
         <h1 class="text-3xl font-bold mb-1">Danh sách UPS List</h1>
         <p class="text-sm text-ink/60">

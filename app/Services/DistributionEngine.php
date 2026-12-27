@@ -7,6 +7,7 @@ use App\Models\Lead;
 use App\Models\LeadCap;
 use App\Models\LeadDistributionLog;
 use App\Models\OrgUnit;
+use App\Models\PoolUnit;
 use App\Models\RuleCounter;
 use App\Models\RuleTarget;
 use App\Models\User;
@@ -26,8 +27,11 @@ use Illuminate\Support\Facades\DB;
  */
 class DistributionEngine
 {
-    /** Chia 1 lead từ vị trí hiện tại xuống sâu nhất có thể. */
-    public function distribute(Lead $lead): void
+    /**
+     * Chia 1 lead từ vị trí hiện tại xuống sâu nhất có thể.
+     * $ups = false: chỉ theo rule đã cấu hình, không tự lấy người trong UPS list (nguồn quản lý chia tay).
+     */
+    public function distribute(Lead $lead, bool $ups = true): void
     {
         // 2026-10-08 — Chia tự động dùng chung UPS check-in hôm nay cho MỌI source
         //   (trước chỉ MKT). Facility = facility của imported_by. Bucket phân theo UPS list:
@@ -35,7 +39,7 @@ class DistributionEngine
         //     - A/B/C (sale tiếp đón) → pickGreet (cross-bucket A→B→C) round-robin
         //   Pick thất bại (UPS list rỗng / chưa check-in / không suy được facility) →
         //   fallthrough rule engine cũ (fallback cho source có config distribution_rules).
-        if ($lead->owner_id === null && $this->assignByUps($lead)) {
+        if ($ups && $lead->owner_id === null && $this->assignByUps($lead)) {
             return;
         }
 
@@ -53,7 +57,7 @@ class DistributionEngine
 
     /**
      * 2026-10-08 — Chia tự động theo UPS check-in hôm nay. Thay thế assignMktByUps cũ,
-     * dùng chung cho mọi source: MKT → pickMkt (bucket telesale/booking),
+     * dùng chung cho mọi source: nguồn chia theo UPS → pickMkt (bucket telesale/booking),
      * còn lại → pickGreet (bucket sale tiếp đón A→B→C).
      * Facility suy từ imported_by. Trả true nếu đã gán owner, false nếu không pick được.
      */
@@ -68,7 +72,7 @@ class DistributionEngine
             return false;
         }
         $dispatcher = app(\App\Services\Ups\UpsDispatcher::class);
-        $sale = $lead->source_group === Lead::SOURCE_MKT
+        $sale = Lead::isUpsBasedSource($lead->source_group)
             ? $dispatcher->pickMkt($facilityPoolUnitId)
             : $dispatcher->pickGreet($facilityPoolUnitId);
         if (! $sale) {
@@ -114,7 +118,7 @@ class DistributionEngine
             'to_owner_id'     => $sale->id,
             'org_unit_id'     => $saleOrgId,
             'actor_id'        => null,        // system (UPS auto)
-            'reason'          => $lead->source_group === Lead::SOURCE_MKT
+            'reason'          => Lead::isUpsBasedSource($lead->source_group)
                 ? 'MKT auto UPS round-robin'
                 : 'Auto UPS round-robin (bucket A/B/C)',
             'created_at'      => now(),
@@ -400,24 +404,29 @@ class DistributionEngine
 
     // ---------- Thao tác ngoài luồng tự động ----------
 
-    /** Thu hồi lead khỏi sale: về kho cơ sở (facility) hoặc kho chung. $actorId null = hệ thống (SLA). */
-    public function recall(Lead $lead, string $recallTo = Lead::POOL_TEAM, ?int $actorId = null): void
+    /** Thu hồi lead khỏi sale: về kho cơ sở (facility) hoặc kho chung. $actorId null = hệ thống. $target = kho người thu hồi chọn. */
+    public function recall(Lead $lead, string $recallTo = Lead::POOL_TEAM, ?int $actorId = null, ?string $reason = null, ?PoolUnit $target = null): void
     {
         $prevOwnerId = $lead->owner_id;
         $orgUnitId = $lead->org_unit_id;
 
         // 2026-08-12: nếu recall về TEAM, cần bảo đảm lead có pool_unit_id (Phase 6.24 dùng
         // pool_unit_id để phân tab facility/branch/department). Ưu tiên pool_unit_id sẵn có;
-        // fallback suy từ owner cũ (org_pool_map). Không suy được → fallback về POOL_COMMON.
+        // fallback suy từ owner cũ, rồi từ phòng ban của lead (org_pool_map). Không suy được → fallback về POOL_COMMON.
         $poolUnitId = null;
         if ($recallTo === Lead::POOL_TEAM) {
-            $poolUnitId = $lead->pool_unit_id;
+            $poolUnitId = $target?->id ?? $lead->pool_unit_id;
             if (! $poolUnitId && $prevOwnerId) {
                 $poolUnitId = $this->resolvePoolUnitIdFromUser($prevOwnerId);
             }
+            if (! $poolUnitId && $orgUnitId) {
+                $poolUnitId = $this->resolvePoolUnitIdFromOrgId($orgUnitId);
+            }
         }
-        $toCommon = $recallTo === Lead::POOL_COMMON
-            || ($recallTo === Lead::POOL_TEAM && ! $poolUnitId && $lead->org_unit_id === null);
+        // Kho team mà không có pool_unit_id thì lead không hiện ở tab kho nào.
+        $toCommon = ! $poolUnitId;
+
+        $newOrgId = $toCommon ? null : ($target ? $this->orgIdForPool($lead, $target) : $lead->org_unit_id);
 
         LeadDistributionLog::create([
             'lead_id' => $lead->id,
@@ -425,16 +434,18 @@ class DistributionEngine
             'from_pool_level' => $lead->pool_level,
             'to_pool_level' => $toCommon ? Lead::POOL_COMMON : Lead::POOL_TEAM,
             'from_owner_id' => $lead->owner_id,
-            'org_unit_id' => $toCommon ? null : $lead->org_unit_id,
+            'org_unit_id' => $newOrgId,
             'actor_id' => $actorId,
+            'reason' => $reason,
             'created_at' => now(),
         ]);
 
         $update = [
             'owner_id' => null,
+            'recall_at' => null,
             'assigned_at' => null,
             'pool_level' => $toCommon ? Lead::POOL_COMMON : Lead::POOL_TEAM,
-            'org_unit_id' => $toCommon ? null : $lead->org_unit_id,
+            'org_unit_id' => $newOrgId,
             // 2026-08-12: nếu lead đã tiến vào phase Sale (đã gán CV1), reset về "chờ chia"
             //   để CM có thể chia lại từ đầu. Không reset → lead stuck vì visibility vẫn
             //   cho CV1 cũ thấy, pipeline_status='in_care' che khỏi kho chờ.
@@ -443,13 +454,12 @@ class DistributionEngine
             'consultant_3_id' => null,
             'pipeline_status' => Lead::PSTATUS_WAITING,
         ];
-        if (! $toCommon && $poolUnitId) $update['pool_unit_id'] = $poolUnitId;
-        if ($toCommon) $update['pool_unit_id'] = null;
+        $update['pool_unit_id'] = $poolUnitId;
         $lead->update($update);
 
         $payload = [
             'tieu_de'    => 'Lead bị thu hồi về kho',
-            'noi_dung'   => $lead->name.($lead->code ? " ({$lead->code})" : '').' — quá hạn xử lý',
+            'noi_dung'   => $lead->name.($lead->code ? " ({$lead->code})" : '').' — ' . ($reason ?? 'quá hạn xử lý'),
             'link'       => '/leads/'.$lead->id,
             'lead_id'    => $lead->id,
             'from_owner_id' => $prevOwnerId,
@@ -506,17 +516,17 @@ class DistributionEngine
 
     /**
      * Phase 6.24 — Chuyển lead vào kho pool cụ thể (chi nhánh / cơ sở / phòng KD).
-     * Tham số $poolUnitId là id của PoolUnit (cây Kho số mới), không còn là org_unit.
      */
-    public function moveToTeam(Lead $lead, int $poolUnitId, int $actorId): void
+    public function moveToTeam(Lead $lead, PoolUnit $target, int $actorId): void
     {
+        $orgId = $this->orgIdForPool($lead, $target);
         LeadDistributionLog::create([
             'lead_id' => $lead->id,
             'action' => LeadDistributionLog::ACTION_RECALL,
             'from_pool_level' => $lead->pool_level,
             'to_pool_level' => Lead::POOL_TEAM,
             'from_owner_id' => $lead->owner_id,
-            'org_unit_id' => null,
+            'org_unit_id' => $orgId,
             'actor_id' => $actorId,
             'created_at' => now(),
         ]);
@@ -525,8 +535,20 @@ class DistributionEngine
             'owner_id' => null,
             'assigned_at' => null,
             'pool_level' => Lead::POOL_TEAM,
-            'pool_unit_id' => $poolUnitId,
+            'pool_unit_id' => $target->id,
+            'org_unit_id' => $orgId,
         ]);
+    }
+
+    /** Sang kho của đơn vị khác thì phòng ban của lead đổi theo, để quản lý bên nhận nhìn thấy. */
+    private function orgIdForPool(Lead $lead, PoolUnit $target): ?int
+    {
+        $targetOrg = $target->orgUnit();
+        if (! $targetOrg || str_starts_with((string) $lead->orgUnit?->path, $targetOrg->path)) {
+            return $lead->org_unit_id;
+        }
+
+        return $targetOrg->id;
     }
 
     /** Chia thủ công cho 1 sale cụ thể (quyền lead.distribute). */

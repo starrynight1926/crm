@@ -11,7 +11,7 @@
     ];
 @endphp
 
-<div class="max-w-[1400px] mx-auto px-4 py-6">
+<div>
 <div class="flex items-center gap-2 text-sm text-ink/50 mb-4">
 <a href="{{ route('settings.index') }}" class="hover:text-gold-700">Thiết lập</a>
 <span>›</span>
@@ -49,7 +49,7 @@
 @if (! $meta['has_pivot_dv_phong'])
 <div class="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">
 ⚠ Bảng <code class="bg-amber-100 px-1 rounded">sb_dich_vu_phong</code> đang rỗng — chạy sync để cột "Phòng thực hiện" có data:
-<code class="block mt-1 bg-white px-2 py-1 rounded text-xs">php artisan sb:sync-dich-vu-phong</code>
+<code class="block mt-1 bg-white px-2 py-1 rounded text-xs">php artisan sb:sync-all</code>
 </div>
 @endif
 
@@ -87,7 +87,7 @@
 <td class="px-3 py-2.5 text-ink/40 italic">— (chưa có mirror)</td>
 </tr>
 @empty
-<tr><td colspan="8" class="px-4 py-10 text-center text-ink/50">Chưa có dịch vụ mirror. Chạy: <code class="bg-ink/10 px-1 rounded">php artisan sb:sync-catalog</code></td></tr>
+<tr><td colspan="8" class="px-4 py-10 text-center text-ink/50">Chưa có dịch vụ mirror. Chạy: <code class="bg-ink/10 px-1 rounded">php artisan sb:sync-all</code></td></tr>
 @endforelse
 </tbody>
 </table>

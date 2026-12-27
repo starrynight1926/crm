@@ -41,4 +41,16 @@ class SbBacSi extends Model
     {
         return trim(($this->chuc_danh ? $this->chuc_danh . ' ' : '') . $this->ten);
     }
+
+    /** Câu cảnh báo khi giờ hẹn nằm ngoài giờ làm; chỉ nhắc, không chặn đặt lịch. Bác sĩ chưa khai giờ làm → null. */
+    public function canhBaoNgoaiGio(?string $batDau, ?string $ketThuc = null): ?string
+    {
+        if (! $batDau || ! $this->gio_bat_dau || ! $this->gio_ket_thuc) return null;
+
+        $phut = fn (string $t) => (int) strtok($t, ':') * 60 + (int) strtok(':');
+        if ($phut($batDau) >= $phut($this->gio_bat_dau) && $phut($ketThuc ?: $batDau) <= $phut($this->gio_ket_thuc)
+            && $phut($batDau) < $phut($this->gio_ket_thuc)) return null;
+
+        return "Ngoài giờ làm của {$this->displayName()} (" . substr($this->gio_bat_dau, 0, 5) . '–' . substr($this->gio_ket_thuc, 0, 5) . ').';
+    }
 }

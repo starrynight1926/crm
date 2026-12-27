@@ -19,15 +19,15 @@
 @endphp
 
 @section('content')
-<div class="max-w-7xl mx-auto" x-data="{ q: '{{ $q }}' }">
+<div x-data="{ q: '{{ $q }}' }">
     <div class="flex items-center gap-3 mb-1">
         <svg class="w-7 h-7 text-gold-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625z"/></svg>
         <h1 class="text-3xl font-bold">Nhật ký hệ thống</h1>
     </div>
     <p class="text-sm text-ink/60 mb-5">Log hoạt động (login/logout, tạo/xoá lead) từ <code>public/logs.md</code> — append-only, gated bằng cookie <code>scrm_authed</code>.</p>
 
-    <form method="get" class="bg-white border border-gold-200 rounded-xl p-4 mb-4 flex gap-3 text-sm items-end">
-        <div class="flex-1">
+    <form method="get" class="bg-white border border-gold-200 rounded-xl p-4 mb-4 flex flex-wrap gap-3 text-sm items-end">
+        <div class="w-full md:w-auto md:flex-1">
             <label class="text-xs text-ink/60">Tìm nhanh (user / action / IP)</label>
             <input type="text" name="q" value="{{ $q }}" placeholder="VD: đăng nhập, tạo lead, hn.sale03…"
                 class="w-full border border-slate-300 rounded px-2 py-1.5">

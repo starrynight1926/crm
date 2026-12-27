@@ -916,7 +916,7 @@ new class extends Component
     </div>
 
     {{-- Tab cấp trên --}}
-    <div class="flex items-center gap-2 mb-5 border-b border-gold-200">
+    <div class="flex items-center gap-2 mb-5 border-b border-gold-200 m-tabs">
         @foreach (['team' => 'Báo cáo theo team', 'overall' => 'Báo cáo tổng'] as $key => $label)
             <button wire:click="$set('section', '{{ $key }}')"
                     class="text-sm font-semibold px-4 py-2.5 -mb-px border-b-2 {{ $section === $key ? 'border-gold-600 text-gold-700' : 'border-transparent text-ink/50 hover:text-ink/80' }}">
@@ -1051,7 +1051,7 @@ new class extends Component
                 <div class="bg-white border border-gold-200 rounded-xl shadow-card p-5 mb-6">
                     <p class="text-sm text-ink/60 mb-3">Tổng số: <strong>{{ $tr['leads']->count() }}</strong> khách hàng. <span class="text-ink/40 text-xs">(Kéo mép phải header để đổi chiều rộng cột)</span></p>
                     <div class="overflow-x-auto">
-                        <table x-data x-init="window.enableColumnResize && window.enableColumnResize($el)"
+                        <table data-no-cards x-data x-init="window.enableColumnResize && window.enableColumnResize($el)"
                                class="text-sm border border-gold-200 resizable-table" style="table-layout: fixed;">
                             <thead>
                                 <tr class="bg-gold-100 text-xs uppercase tracking-wider">
@@ -1121,7 +1121,7 @@ new class extends Component
             @if ($tr['showTotals'])
                 <div class="bg-white border border-gold-200 rounded-xl shadow-card p-5 mb-6">
                     <div class="overflow-x-auto">
-                        <table class="text-sm border border-gold-200">
+                        <table data-no-cards class="text-sm border border-gold-200">
                             <thead>
                                 <tr class="bg-gold-50/60 text-xs uppercase tracking-wider text-ink/60">
                                     <th class="px-3 py-2 font-semibold border border-gold-200 text-left sticky left-0 bg-gold-50/60">Lead</th>

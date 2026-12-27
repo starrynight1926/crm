@@ -361,7 +361,7 @@ new class extends Component
     }
 }; ?>
 
-<div class="w-full px-4 py-4 2xl:px-8">
+<div class="w-full md:px-4 md:py-4 2xl:px-8">
     <div class="flex items-start justify-between mb-4 flex-wrap gap-3">
         <div>
             <div class="flex items-center gap-3 flex-wrap">
@@ -375,7 +375,7 @@ new class extends Component
             </div>
             <p class="text-sm text-ink/50 mt-1">{{ $readOnly ? 'Xem UPS đã được BO chốt hôm nay.' : 'Check-in đầu ngày · sau 8h36 tự vào OFF LIST' }}</p>
         </div>
-        <div class="text-right" x-data="{now:''}" x-init="setInterval(()=>{ const d=new Date(); const p=n=>String(n).padStart(2,'0'); now=`${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` },1000)">
+        <div class="flex items-baseline gap-2 md:block md:text-right" x-data="{now:''}" x-init="setInterval(()=>{ const d=new Date(); const p=n=>String(n).padStart(2,'0'); now=`${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` },1000)">
             <div class="text-xs text-ink/50">Bây giờ là:</div>
             <div class="text-2xl font-bold tabular-nums tracking-wider" x-text="now">--:--:--</div>
             <div class="text-xs text-ink/40 mt-1">{{ now()->format('d/m/Y') }}</div>
@@ -392,7 +392,7 @@ new class extends Component
 
             @forelse ($bd['facilities'] as $fb)
                 @php $facility = $fb['facility']; @endphp
-                <div class="bg-white border border-gold-200 rounded-xl shadow-card p-4 mb-4">
+                <div class="bg-white border border-gold-200 rounded-xl shadow-card p-3 md:p-4 mb-4">
                     <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
                         <div>
                             <div class="font-bold text-ink">{{ $facility->name }}</div>
@@ -546,7 +546,7 @@ new class extends Component
                                 ];
                             @endphp
                             <div class="overflow-x-auto">
-                                <table class="w-full text-sm border-2 border-ink/10 border-collapse table-fixed" style="table-layout:fixed">
+                                <table data-no-cards class="w-full min-w-[640px] text-sm border-2 border-ink/10 border-collapse table-fixed" style="table-layout:fixed">
                                     <colgroup>
                                         @foreach ($buckets as $b)<col style="width:20%">@endforeach
                                         <col style="width:20%">

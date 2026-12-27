@@ -60,7 +60,7 @@ new class extends Component
 };
 ?>
 
-<div class="max-w-6xl mx-auto p-6">
+<div>
     <div class="mb-6">
         <div class="text-sm text-ink/50 mb-1">
             <a href="{{ route('leads.index') }}" class="hover:text-gold-600">Khách hàng</a>

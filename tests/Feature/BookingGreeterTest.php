@@ -289,4 +289,47 @@ class BookingGreeterTest extends TestCase
         $c = $this->form($this->lead(), ['newBookingType' => 'dich_vu', 'newBookingServiceId' => 901, 'newBookingTime' => '']);
         $this->assertSame([47], array_column($c->get('availableRooms'), 'id'));
     }
+
+    private function bacSi(): void
+    {
+        \App\Models\SbBacSi::create(['sbooking_id' => 29, 'sbooking_co_so_id' => 3, 'ten' => 'BS Mẫn', 'active' => true,
+            'nhan_tu_van' => true, 'nhan_kham_ls' => true, 'gio_bat_dau' => '08:00', 'gio_ket_thuc' => '17:00']);
+    }
+
+    public function test_form_dat_ngoai_gio_bac_si_chi_canh_bao(): void
+    {
+        Http::fake(['*/bookings/preflight' => Http::response(['ok' => true]), '*/bookings' => Http::response(['id' => 90], 201), '*' => Http::response(['slots' => [], 'data' => []])]);
+        $this->bacSi();
+        $lead = $this->lead();
+        $this->form($lead, ['newBookingSbBacSiId' => 29])->assertDontSee('Ngoài giờ làm');
+        $this->form($lead, ['newBookingSbBacSiId' => 29, 'newBookingTime' => '7|17:30|18:00'])
+            ->assertSee('Ngoài giờ làm của BS Mẫn (08:00–17:00).')->call('addBookingLog')->assertHasNoErrors();
+        $this->assertSame('17:30', $lead->bookingLogs()->firstOrFail()->scheduled_at->format('H:i'));
+    }
+
+    public function test_hen_lai_ngoai_gio_bac_si_hien_canh_bao(): void
+    {
+        Http::fake(['*' => Http::response(['slots' => [], 'data' => []])]);
+        $this->bacSi();
+        $b = $this->booking(['sb_bac_si_id' => 29, 'status' => BookingLog::STATUS_CHO_XAC_NHAN, 'scheduled_at' => now()->addDays(2)->setTime(9, 0)]);
+        Livewire::actingAs($this->admin)->test('leads.lead-form', ['lead' => $b->lead])->call('openReschedule', $b->id)
+            ->assertDontSee('Ngoài giờ làm')->set('reschedTime', '18:00')->assertSee('Ngoài giờ làm của BS Mẫn');
+    }
+
+    public function test_dat_nhanh_ngoai_gio_bac_si_canh_bao_roi_van_luu(): void
+    {
+        Http::fake(['*' => Http::response(['ok' => true])]);
+        $this->bacSi();
+        \App\Models\SbService::create(['sbooking_id' => 70, 'sbooking_co_so_id' => 3, 'ten' => 'Khám Nội', 'thoi_gian_phut' => 30, 'thuoc_nhom' => 'kham_ls', 'active' => true]);
+        $root = Facility::find($this->facility->parent_id);
+        $root->update(['booking_co_so_slug' => '1115tdn-dn']);
+        $this->admin->forceFill(['email' => 'admin@longevity.com.vn'])->save();
+
+        $c = Livewire::actingAs($this->admin)->test('booking.simple-booking');
+        foreach (['facility_id' => $root->id, 'ngay_dat_lich' => now()->addDay()->toDateString(), 'gio' => '16:45', 'ho_ten' => 'KH', 'sb_dich_vu_id' => 70, 'sb_bac_si_id' => 29] as $k => $v) $c->set("draft.$k", $v);
+        $c->call('save')->assertSee('Ngoài giờ làm của BS Mẫn');
+        $this->assertSame(0, \App\Models\BookingDraft::count());
+        $c->call('saveForce')->assertHasNoErrors();
+        $this->assertSame(1, \App\Models\BookingDraft::count());
+    }
 }

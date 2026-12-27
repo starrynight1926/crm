@@ -45,6 +45,16 @@ Route::middleware(AuthByApiToken::class)->group(function () {
     Route::post('/booking-event/checkin-done', [BookingEventController::class, 'checkinDone']);
     // 2026-08-18: sbooking mở modal duyệt → lấy danh sách sale check-in UPS hôm nay.
     Route::get('/ups/sales-today', [UpsAttendanceController::class, 'salesToday']);
+    // Booking báo vừa sửa danh mục → trả lời ngay, kéo về sau khi đã trả lời.
+    Route::post('/sync/catalog', function (\Illuminate\Http\Request $request) {
+        $tables = $request->validate([
+            'tables' => ['required', 'array'],
+            'tables.*' => ['string', \Illuminate\Validation\Rule::in(array_keys(\App\Console\Commands\SyncAllFromSbooking::TABLES))],
+        ])['tables'];
+        app()->terminating(fn () => \Illuminate\Support\Facades\Artisan::call('sb:sync-all', ['--table' => $tables]));
+
+        return response()->json(['ok' => true]);
+    });
     Route::post('/ups/busy',     [UpsAttendanceController::class, 'busy']);
     Route::post('/ups/complete', [UpsAttendanceController::class, 'complete']);
     Route::post('/ups/pause',    [UpsAttendanceController::class, 'pause']);

@@ -246,7 +246,7 @@ new class extends Component
         <p class="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-4 py-2">{{ session('error') }}</p>
     @endif
 
-    <div class="flex gap-1 border-b border-gold-200 mb-6">
+    <div class="flex gap-1 border-b border-gold-200 mb-6 m-tabs">
         <button wire:click="$set('tab', 'staff')"
                 class="px-4 py-2 text-sm font-semibold {{ $tab === 'staff' ? 'text-gold-700 border-b-2 border-gold-600 -mb-px' : 'text-ink/60 hover:text-gold-700' }}">
             Nhân sự chuyên môn ({{ $staffCount }})
@@ -327,7 +327,7 @@ new class extends Component
             <div class="lg:col-span-2 bg-white border border-gold-200 rounded-xl shadow-card p-5">
                 <div class="flex flex-wrap items-center gap-3 mb-4">
                     <input type="text" wire:model.live.debounce.300ms="search" placeholder="Tìm theo tên/chức vụ..." class="border border-gold-200 rounded-md px-3 py-2 text-sm flex-1 min-w-[200px]">
-                    <select wire:model.live="filterFacilityId" class="border border-gold-200 rounded-md px-3 py-2 text-sm bg-white">
+                    <select wire:model.live="filterFacilityId" class="w-full sm:w-auto max-w-full border border-gold-200 rounded-md px-3 py-2 text-sm bg-white">
                         <option value="">Tất cả cơ sở</option>
                         @foreach ($facilityOptions as $f)
                             <option value="{{ $f->id }}">{{ $f->parent?->name }} › {{ $f->name }}</option>

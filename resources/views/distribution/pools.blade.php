@@ -7,7 +7,7 @@
 
     <div class="pt-4">
         <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
-            <h1 class="text-lg font-bold">Kho Lead — Chia số</h1>
+            <h1 class="hidden md:block text-lg font-bold">Kho Lead — Chia số</h1>
             @if (auth()->user()->hasPermission('ups.view'))
                 <a href="{{ route('ups.today') }}" class="text-sm font-semibold bg-white border border-gold-300 text-gold-700 px-4 py-2 rounded hover:bg-gold-50">Check UPS System</a>
             @endif

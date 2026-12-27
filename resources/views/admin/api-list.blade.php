@@ -113,7 +113,7 @@
 @endphp
 
 @section('content')
-<div class="max-w-6xl mx-auto" x-data="{ q: '' }">
+<div x-data="{ q: '' }">
     <div class="flex items-center gap-3 mb-1">
         <svg class="w-7 h-7 text-gold-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5"/></svg>
         <h1 class="text-3xl font-bold">API v1 — endpoint list</h1>

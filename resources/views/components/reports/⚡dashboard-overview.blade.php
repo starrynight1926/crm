@@ -4,14 +4,17 @@ use App\Models\Lead;
 use App\Models\LeadStatusLog;
 use App\Models\User;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 new class extends Component
 {
-    // Filter cho "Lead hôm nay" ở cuối dashboard.
+    use WithPagination;
+
+    // Bộ lọc bảng khách ở cuối dashboard.
     public string $fPhase = '';
     public string $fSource = '';
     public string $fSearch = '';
-    // 2026-08-09: chip filter Tất cả / Tele / Booking cho sale kiêm nhiều role trong ngày.
+    // Tất cả ('') / Tele ('tele') / Tiếp đón ('sale').
     public string $fRole = '';
 
     // 2026-08-06 (T16): dropdown per-row cho widget Kho số (lead_id => user_id).
@@ -51,16 +54,27 @@ new class extends Component
     }
 
     /**
-     * Áp filter chip "Tất cả / Tele / Booking" theo pipeline_phase (vai trò user đang giữ với lead).
-     *   Tele    = pipeline_phase='booking' (chăm sóc, đang đặt lịch)
-     *   Booking = pipeline_phase='sale'    (đã book, chuyển sale close/tiếp đón)
-     * KHÔNG dùng cột `phase` (CF 1-6) vì Trực Page tạo lead xong phase vẫn = 1 dù đã auto-assign owner.
+     * Toàn bộ khách của người đang xem, mọi ngày. Nhân viên: khách mình phụ trách hoặc tự nhập.
+     * Quản lý: đúng phạm vi của Danh sách khách hàng, kể cả cơ sở đang chọn trên đầu trang.
      */
-    private function applyRoleFilter($q)
+    private function customerQuery()
     {
-        if ($this->fRole === 'tele')    return $q->where('pipeline_phase', Lead::PHASE_BOOKING);
-        if ($this->fRole === 'booking') return $q->where('pipeline_phase', Lead::PHASE_SALE);
-        return $q;
+        if ($this->isPersonalScopeOnly()) return $this->reportLeadQuery();
+        $orgIds = \App\Support\AdminScope::isSuperAdmin() && \App\Support\AdminScope::currentBranchId()
+            ? \App\Support\AdminScope::orgUnitIds()
+            : null;
+
+        return Lead::visibleTo(auth()->user())->when($orgIds, fn ($q) => $q->whereIn('org_unit_id', $orgIds));
+    }
+
+    /** Tele = đang ở giai đoạn chăm sóc, đặt lịch. Tiếp đón = đã chuyển sang sale tiếp đón. */
+    private function applyRoleFilter($q, string $role)
+    {
+        return match ($role) {
+            'tele'  => $q->where('pipeline_phase', Lead::PHASE_BOOKING),
+            'sale'  => $q->where('pipeline_phase', Lead::PHASE_SALE),
+            default => $q,
+        };
     }
 
     /* ========== 2026-08-06 (T16) Widget "Kho số" ========== */
@@ -200,8 +214,7 @@ new class extends Component
     private function mainWidgets(): array
     {
         // 2026-08-09: header ghi "Số liệu <hôm nay>" → widget cũng phải filter today
-        // để khớp với danh sách "Lead hôm nay" bên dưới. Trước đây count all-time
-        // → widget 2, danh sách 0 → user confuse.
+        // để khớp với tiêu đề.
         $today = today();
         $q = fn () => $this->reportLeadQuery()->whereDate('received_date', $today);
 
@@ -243,32 +256,31 @@ new class extends Component
         ];
     }
 
-    /** "Lead hôm nay" — danh sách nhận trong ngày, filter compact. */
-    private function todayLeads()
+    /** Bảng khách theo ô tìm, phase và nguồn; chưa lọc Tele / Tiếp đón. */
+    private function filteredCustomers()
     {
-        $today = now()->toDateString();
-        $q = $this->reportLeadQuery()
-            ->with(['owner', 'receiver'])
-            ->whereDate('received_date', $today);
+        return $this->customerQuery()
+            ->search($this->fSearch)
+            ->when($this->fPhase !== '', fn ($q) => $q->where('phase', (int) $this->fPhase))
+            ->when($this->fSource !== '', fn ($q) => $q->where('source_group', $this->fSource));
+    }
 
-        $q = $this->applyRoleFilter($q);
-        if ($this->fPhase !== '') $q->where('phase', (int) $this->fPhase);
-        if ($this->fSource !== '') $q->where('source_group', $this->fSource);
-        if ($this->fSearch !== '') {
-            $s = trim($this->fSearch);
-            $q->where(fn ($qq) => $qq->where('name', 'like', "%{$s}%")
-                ->orWhere('phone', 'like', "%{$s}%")
-                ->orWhere('code', 'like', "%{$s}%"));
-        }
-        return $q->orderByDesc('id')->limit(50)->get();
+    public function updated(string $property): void
+    {
+        if (in_array($property, ['fRole', 'fSearch', 'fPhase', 'fSource'], true)) $this->resetPage();
     }
 
     public function with(): array
     {
         return [
             'widgets' => $this->mainWidgets(),
-            'todayLeads' => $this->todayLeads(),
-            'todayCount' => $this->applyRoleFilter($this->reportLeadQuery())->whereDate('received_date', today())->count(),
+            'customers' => $this->applyRoleFilter($this->filteredCustomers(), $this->fRole)
+                ->with(['owner', 'receiver'])
+                ->orderByDesc('received_date')->orderByDesc('id')
+                ->paginate(20),
+            'roleCounts' => collect(['', 'tele', 'sale'])
+                ->mapWithKeys(fn ($r) => [$r => $this->applyRoleFilter($this->filteredCustomers(), $r)->count()])->all(),
+            'isPersonal' => $this->isPersonalScopeOnly(),
             'poolLeads' => $this->poolLeads(),
             'poolLeadsCount' => $this->poolLeadsCount(),
             'poolSaleUsers' => $this->poolSaleUsers(),
@@ -278,7 +290,7 @@ new class extends Component
 ?>
 
 <div wire:poll.15s>
-    <div class="flex flex-wrap items-center justify-between gap-4 mb-8">
+    <div class="flex flex-wrap items-center justify-between gap-4 mb-5 md:mb-8">
         <div>
             <h1 class="text-3xl font-bold mb-1">Dashboard</h1>
             <p class="text-sm text-ink/60">Số liệu {{ now()->format('d/m/Y') }} — tự cập nhật mỗi phút.</p>
@@ -305,16 +317,16 @@ new class extends Component
             'rose'    => 'bg-rose-50 border-rose-200 hover:border-rose-400 text-rose-800',
         ];
     @endphp
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6">
         @foreach ($widgets as $w)
-            <a href="{{ $w['link'] }}" class="block border-2 rounded-xl p-5 shadow-card transition-all {{ $colorMap[$w['color']] }}">
-                <div class="flex items-start justify-between mb-3">
+            <a href="{{ $w['link'] }}" class="block border-2 rounded-xl p-3 md:p-5 shadow-card transition-all {{ $colorMap[$w['color']] }}">
+                <div class="hidden md:flex items-start justify-between mb-3">
                     <svg class="w-8 h-8 opacity-80" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="{{ $w['icon'] }}"/></svg>
                     <svg class="w-5 h-5 opacity-40" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3"/></svg>
                 </div>
-                <div class="text-4xl font-extrabold tabular-nums leading-none mb-2">{{ number_format($w['value']) }}</div>
-                <div class="font-bold text-base">{{ $w['label'] }}</div>
-                <div class="text-xs opacity-70 mt-1 leading-snug">{{ $w['desc'] }}</div>
+                <div class="text-3xl md:text-4xl font-extrabold tabular-nums leading-none mb-2">{{ number_format($w['value']) }}</div>
+                <div class="font-bold text-sm md:text-base">{{ $w['label'] }}</div>
+                <div class="hidden md:block text-xs opacity-70 mt-1 leading-snug">{{ $w['desc'] }}</div>
             </a>
         @endforeach
     </div>
@@ -405,39 +417,37 @@ new class extends Component
         </div>
     @endif
 
-    {{-- 2026-08-04 (T9): Lead hôm nay — filter + list --}}
+    {{-- Khách của người đang xem, mới nhất lên đầu --}}
     <div class="bg-white border border-gold-200 rounded-xl shadow-card">
-        <div class="px-5 py-4 border-b border-gold-100 flex flex-wrap items-center gap-3 justify-between">
+        <div class="px-4 md:px-5 py-4 border-b border-gold-100 flex flex-wrap items-center gap-3 justify-between">
             <h2 class="font-bold text-lg flex items-center gap-2">
                 <svg class="w-5 h-5 text-gold-600" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                Lead hôm nay
-                <span class="text-xs bg-gold-100 text-gold-700 px-2 py-0.5 rounded-full">{{ number_format($todayCount) }}</span>
+                {{ $isPersonal ? 'Khách của tôi' : 'Khách hàng' }}
             </h2>
-            <div class="flex flex-wrap items-center gap-2 text-sm">
-                {{-- 2026-08-09: chip filter cho user kiêm nhiều role trong ngày (sale hôm nay làm tele, mai làm book). --}}
+            <div class="w-full md:w-auto grid grid-cols-2 md:flex md:flex-wrap items-center gap-2 text-sm">
                 @php
                     $roleChips = [
                         ['k' => '', 'label' => 'Tất cả'],
                         ['k' => 'tele', 'label' => 'Tele'],
-                        ['k' => 'booking', 'label' => 'Booking'],
+                        ['k' => 'sale', 'label' => 'Tiếp đón'],
                     ];
                 @endphp
-                <div class="inline-flex rounded-md border border-gold-200 bg-white overflow-hidden text-xs font-semibold">
+                <div class="col-span-2 flex md:inline-flex rounded-md border border-gold-200 bg-white overflow-hidden text-xs font-semibold">
                     @foreach ($roleChips as $c)
                         <button type="button" wire:click="$set('fRole','{{ $c['k'] }}')"
-                            class="px-3 py-1.5 border-r border-gold-200 last:border-r-0 {{ $fRole === $c['k'] ? 'bg-gold-600 text-white' : 'text-ink/70 hover:bg-gold-50' }}">
-                            {{ $c['label'] }}
+                            class="flex-1 whitespace-nowrap px-3 py-2 md:py-1.5 border-r border-gold-200 last:border-r-0 {{ $fRole === $c['k'] ? 'bg-gold-600 text-white' : 'text-ink/70 hover:bg-gold-50' }}">
+                            {{ $c['label'] }} <span class="font-normal opacity-80">{{ number_format($roleCounts[$c['k']]) }}</span>
                         </button>
                     @endforeach
                 </div>
-                <input wire:model.live.debounce.400ms="fSearch" placeholder="🔍 Tên / SĐT / mã KH" class="border border-slate-300 rounded px-2.5 py-1.5 text-sm w-52">
-                <select wire:model.live="fPhase" class="border border-slate-300 rounded px-2 py-1.5 text-sm">
+                <input wire:model.live.debounce.400ms="fSearch" aria-label="Tìm khách" placeholder="🔍 Tên / SĐT / mã KH" class="border border-slate-300 rounded px-2.5 py-1.5 text-sm w-full col-span-2 md:w-52">
+                <select wire:model.live="fPhase" class="min-w-0 border border-slate-300 rounded px-2 py-1.5 text-sm">
                     <option value="">Mọi Phase</option>
                     @foreach (\App\Models\Lead::CF_PHASE_LABELS as $i => $label)
                         <option value="{{ $i }}">Phase {{ $i }} — {{ $label }}</option>
                     @endforeach
                 </select>
-                <select wire:model.live="fSource" class="border border-slate-300 rounded px-2 py-1.5 text-sm">
+                <select wire:model.live="fSource" class="min-w-0 border border-slate-300 rounded px-2 py-1.5 text-sm">
                     <option value="">Mọi nguồn</option>
                     @foreach (\App\Models\Lead::SOURCE_GROUPS as $k => $v)
                         <option value="{{ $k }}">{{ strtoupper($k) }}</option>
@@ -450,6 +460,7 @@ new class extends Component
                 <thead class="text-xs uppercase tracking-wider text-ink/50 bg-gold-50/60">
                     <tr class="text-left">
                         <th class="px-4 py-2.5 font-semibold">Mã KH</th>
+                        <th class="px-4 py-2.5 font-semibold">Ngày</th>
                         <th class="px-4 py-2.5 font-semibold">Tên</th>
                         <th class="px-4 py-2.5 font-semibold">SĐT</th>
                         <th class="px-4 py-2.5 font-semibold">Nguồn</th>
@@ -460,7 +471,7 @@ new class extends Component
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gold-50">
-                    @forelse ($todayLeads as $lead)
+                    @forelse ($customers as $lead)
                         {{-- 2026-08-05: mọi user click → /edit (form 7 phase). Route gate canOpenEditForm sẽ tự chặn nếu không có quyền. --}}
                         @php
                             $rowHref = route('leads.edit', $lead);
@@ -475,6 +486,7 @@ new class extends Component
                         @endphp
                         <tr class="hover:bg-gold-50/40 cursor-pointer" onclick="window.location='{{ $rowHref }}'">
                             <td class="px-4 py-2 font-mono text-xs text-gold-700">{{ $lead->code ?? '—' }}</td>
+                            <td class="px-4 py-2 text-ink/70 whitespace-nowrap">{{ $lead->received_date?->isToday() ? 'Hôm nay' : $lead->received_date?->format('d/m/Y') }}</td>
                             <td class="px-4 py-2 font-semibold">{{ $lead->name }}</td>
                             <td class="px-4 py-2 font-mono">{{ $lead->phoneFor(auth()->user()) }}</td>
                             <td class="px-4 py-2 text-xs uppercase text-ink/60">{{ $lead->source_group ?? '—' }}</td>
@@ -492,11 +504,11 @@ new class extends Component
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="8" class="px-4 py-10 text-center text-ink/40 italic">
-                                @if ($fSearch || $fPhase || $fSource)
+                            <td colspan="9" class="px-4 py-10 text-center text-ink/40 italic">
+                                @if ($fSearch || $fPhase || $fSource || $fRole)
                                     Không có lead nào khớp bộ lọc.
                                 @else
-                                    Chưa có lead nào hôm nay.
+                                    Chưa có khách nào.
                                 @endif
                             </td>
                         </tr>
@@ -504,5 +516,8 @@ new class extends Component
                 </tbody>
             </table>
         </div>
+        @if ($customers->hasPages())
+            <div class="px-5 py-4 border-t border-gold-100">{{ $customers->links() }}</div>
+        @endif
     </div>
 </div>

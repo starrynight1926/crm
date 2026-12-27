@@ -144,21 +144,15 @@ class CatalogExporter
             ->map($buildSvcRow)->values()->all();
         $this->addSheet($spreadsheet, 'Dịch vụ', $svcHeader, $dichVu);
 
-        // 2026-10-09: Nguồn — bảng cố định từ Lead::SOURCE_GROUPS.
+        // 2026-10-09: Nguồn — lấy từ Sơ đồ luồng theo nguồn.
         $nguonRows = [];
         foreach (Lead::SOURCE_GROUPS as $key => $label) {
-            $flow = match (true) {
-                in_array($key, Lead::SOURCES_UPS_BASED, true) => 'UPS-based',
-                in_array($key, Lead::SOURCES_CM_ASSIGNED, true) => 'CM-assigned',
-                in_array($key, Lead::SOURCES_SELF_OWNED, true) => 'Self-owned',
-                default => 'Direct',
-            };
             $nguonRows[] = [
                 Lead::SOURCE_GROUP_CODES[$key] ?? strtoupper($key),
                 $key,
                 $label,
                 Lead::SOURCE_PERMISSIONS[$key] ?? '—',
-                $flow,
+                \App\Models\SourceFlow::MODES[\App\Models\SourceFlow::for($key)->distribute_mode],
                 Lead::isRecallableSource($key) ? '✅' : '❌',
             ];
         }

@@ -8,9 +8,9 @@ use App\Models\Lead;
 use App\Models\LeadStatusLog;
 use App\Models\Payment;
 use App\Services\ContributionService;
-use App\Services\DistributionEngine;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use Livewire\WithPagination;
@@ -270,7 +270,7 @@ new class extends Component
         LeadStatusLog::record($this->lead, 'classification', $this->lead->classification, $value, auth()->id());
         $update = ['classification' => $value, 'last_care_at' => now()];
         // #12 (2026-08-12) — 'Gọi lại sau': lead về kho cá nhân của tele/sale hiện tại,
-        // lock 1 ngày trước khi ProcessLeadRecalls đưa về kho địa điểm (POOL_TEAM).
+        // lock 1 ngày trước khi leads:recall đưa về kho.
         if ($value === 'goi_lai_sau') {
             $teleId = $this->lead->owner_id ?? $this->lead->receiver_id ?? auth()->id();
             $update['owner_id'] = $teleId;
@@ -343,16 +343,12 @@ new class extends Component
         session()->flash('status', 'Đã lưu bảng % đóng góp.');
     }
 
-    /** Thu hồi lead khỏi sale đang giữ — đưa về kho team để CM chia lại. */
-    public function recallLead(): void
+    /** Hộp thu hồi (leads.recall-dialog) làm xong. */
+    #[On('leads-recalled')]
+    public function onRecalled(string $message): void
     {
-        abort_unless(auth()->user()->hasPermission('lead.recall'), 403);
-        abort_unless($this->lead->owner_id !== null, 422, 'Lead chưa được chia — không có gì để thu hồi.');
-        abort_unless($this->lead->isVisibleTo(auth()->user()), 403);
-
-        app(DistributionEngine::class)->recall($this->lead, Lead::POOL_TEAM, auth()->id());
         $this->lead->refresh();
-        session()->flash('status', 'Đã thu hồi lead về kho team.');
+        session()->flash('status', $message);
     }
 
     /**
@@ -465,8 +461,7 @@ new class extends Component
         <div class="flex flex-wrap items-center gap-2">
             @if ($canRecall && $lead->owner_id)
                 <button type="button"
-                        wire:click="recallLead"
-                        wire:confirm="Thu hồi lead khỏi {{ $lead->owner?->name ?? 'người giữ' }}? Lead sẽ quay về kho team."
+                        wire:click="$dispatch('open-recall', { ids: [{{ $lead->id }}] })"
                         class="flex items-center gap-2 text-sm font-semibold text-red-700 border border-red-200 px-5 py-2.5 rounded-md hover:bg-red-50">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 016 6v6"/></svg>
                     Thu hồi
@@ -1026,4 +1021,6 @@ new class extends Component
             </div>
         </div>
     @endif
+
+    <livewire:leads.recall-dialog key="recall-dialog" />
 </div>

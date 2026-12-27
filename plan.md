@@ -405,6 +405,14 @@ Nguyên tắc UPS: sale cũ **giữ nguyên vị trí** trong vòng chia (không
 - [ ] Feature: search SĐT trùng trả đúng khách; CM add luồng → sale mới thấy lead trong DS; sale không được chia → không thấy.
 - [ ] Manual QA + ghi `result.md`.
 
+## Phase 6.30 — Gom Thiết lập, sơ đồ luồng theo nguồn, giao diện chung Data + Booking ✅ local (2026-12-27, xem result.md)
+- [x] Menu Thiết lập 6 nhóm + ô tìm không dấu, giống nhau ở hai app
+- [x] Form nhân viên một lần cho Data + UPS + Booking
+- [x] Dịch vụ, phòng, bác sĩ sửa ở Booking, Data tự cập nhật
+- [x] Sơ đồ luồng theo nguồn + một lệnh thu hồi `leads:recall`
+- [x] Giao diện chung hai app
+- [ ] User test local, đưa lên production
+
 ## Phase 7 — Ads API + hoàn thiện
 - [ ] Màn 14 đầy đủ: kết nối Facebook Lead Form / TikTok / Google Ads, sync định kỳ
 - [ ] Seed ~200–300k lead giả, test index/pagination/aggregate ở quy mô thật, tune query

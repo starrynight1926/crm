@@ -80,12 +80,12 @@
             'Sale bấm "Đang tiếp đón" bên sbooking → sale bên scrm UPS chuyển sang trạng thái busy (<code>is_busy=true</code>)',
             'Sale bấm "Hoàn tất" → sale rảnh lại, có thể chia số tiếp',
         ],
-        '7. Quy tắc thu hồi PKD (Phase 6.26)' => [
-            'Chia lead cho sale + tick "Áp dụng luật thu hồi tự động"',
-            'Backdate <code>leads.assigned_at</code> về 2 ngày trước, không điền page/camp/phan_loai',
-            'Chạy <code>php artisan leads:recall-by-columns --dry-run</code> → thấy <code>[DRY] KH-XXX: quá 1 ngày chưa cập nhật đủ 3 cột đầu</code>',
-            'Bỏ <code>--dry-run</code> → lead recall về kho team (pool_level chuyển POOL_TEAM, sẽ tự loại khỏi query lần sau)',
-            'Schedule hourly ở <code>routes/console.php</code> đang chạy',
+        '7. Thu hồi theo từng nguồn' => [
+            'Mở Thiết lập > Sơ đồ luồng theo nguồn, xem mốc thu hồi của nguồn cần thử (VD Booking Appointment: chưa gọi quá 1 ngày)',
+            'Chia một khách nguồn đó cho sale, sửa <code>leads.assigned_at</code> về 2 ngày trước, chưa ghi cuộc gọi',
+            'Chạy <code>php artisan leads:recall --dry-run</code> → thấy khách đó kèm lý do, dữ liệu chưa đổi',
+            'Bỏ <code>--dry-run</code> → khách về kho cơ sở, chạy lại không còn trong danh sách',
+            'Lịch chạy mỗi phút và mỗi 10 phút ở <code>routes/console.php</code> đang chạy',
         ],
         '8. Audit UPS Distribution (fix 4 bug)' => [
             'Race U1: 2 request đồng thời gọi <code>POST /api/leads/{code}/booking-event</code> type=status trang_thai_khach=da_toi → 1 sale nhận 1 lead (không double)',
@@ -98,7 +98,7 @@
             '<code>sync_status</code> cập nhật khớp trang_thai sbooking (<code>cho_duyet</code> → <code>synced</code>, <code>da_duyet</code> → <code>approved</code>, <code>da_toi</code> → <code>checkedin</code>, <code>da_xong</code> → <code>done</code>)',
         ],
         '10. Auto-map users.sbooking_user_id' => [
-            'Chạy <code>php artisan sb:sync-users</code> → in "Auto-map users↔sbooking: N mapped"',
+            'Chạy <code>php artisan sb:sync-all --table=users</code> → in "Auto-map users↔sbooking: N mapped"',
             '<code>SELECT id, name, email, sbooking_user_id FROM users WHERE email LIKE \'hn.sale04%\'</code> → có <code>sbooking_user_id</code> ≠ NULL',
         ],
         '11. Cascade UI' => [

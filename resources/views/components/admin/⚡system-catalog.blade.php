@@ -285,7 +285,7 @@ new class extends Component
     }
 }; ?>
 
-<div class="max-w-7xl mx-auto p-6">
+<div>
     <div class="mb-6 flex items-center justify-between gap-4">
         <div>
             <h1 class="text-2xl font-bold text-gold-700">Danh mục hệ thống</h1>
@@ -295,7 +295,7 @@ new class extends Component
 
     {{-- Tabs --}}
     @php $counts = $this->tabCounts(); @endphp
-    <div class="flex flex-wrap gap-1 border-b border-slate-200 mb-4">
+    <div class="flex flex-wrap gap-1 border-b border-slate-200 mb-4 m-tabs">
         @foreach (self::TABS as $key => $label)
             <button type="button" wire:click="setTab('{{ $key }}')"
                     class="px-4 py-2 text-sm font-semibold border-b-2 -mb-px transition {{ $activeTab === $key ? 'border-gold-600 text-gold-700' : 'border-transparent text-ink/60 hover:text-ink/90' }}">
@@ -327,11 +327,11 @@ new class extends Component
             📦 Export tất cả (xlsx đầy đủ)
         </a>
 
-        <div class="ml-auto flex items-center gap-2" wire:key="upload-{{ $activeTab }}">
+        <div class="w-full md:w-auto md:ml-auto flex items-center gap-2" wire:key="upload-{{ $activeTab }}">
             <input type="file" wire:model="importFile" accept=".xlsx,.xls,.csv"
-                   class="text-xs file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-blue-100 file:text-blue-700 hover:file:bg-blue-200">
+                   class="min-w-0 flex-1 text-xs file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-blue-100 file:text-blue-700 hover:file:bg-blue-200">
             <button type="button" wire:click="runImport" wire:loading.attr="disabled" wire:target="runImport,importFile"
-                    class="text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white font-semibold px-3 py-1.5 rounded">
+                    class="shrink-0 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white font-semibold px-3 py-1.5 rounded">
                 ⬆ <span wire:loading.remove wire:target="runImport,importFile">Nhập</span>
                 <span wire:loading wire:target="runImport,importFile">Đang nhập…</span>
             </button>
@@ -378,7 +378,7 @@ new class extends Component
                         @foreach ($phase['groups'] as $groupName => $fields)
                             <div>
                                 <div class="text-xs font-bold text-ink/70 mb-1.5">▸ {{ $groupName }}</div>
-                                <table class="w-full text-xs border-collapse">
+                                <table data-no-cards class="w-full text-xs border-collapse">
                                     <thead>
                                         <tr class="bg-slate-100 text-ink/60">
                                             <th class="text-left px-2 py-1 border border-slate-200 w-56">Field</th>

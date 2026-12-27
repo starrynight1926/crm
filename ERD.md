@@ -210,9 +210,20 @@ Bổ sung 2026-07-03 (mã KH + trường tùy biến, xem scope.md 4.1–4.2):
 
 **user_lead_settings** — user_id PK, receiving (bool bật/tắt nhận số), off_reason, off_until.
 
-**sla_policies** — id, org_unit_id nullable (null = mặc định toàn cty), mode (`auto`/`manual`/`off`), recall_after_hours, recall_to (`common`/`team`).
+**source_flows** (2026-12-27, thay `sla_policies` và cột `leads.mkt_recall_at`) — luồng của từng nguồn, mỗi nguồn 1 dòng
 
-> **Deprecated 2026-07-15**: bảng này giữ cho SLA "quá X giờ không chăm → thu hồi" (nghiệp vụ SLA chăm sóc). Cơ chế **recall theo mốc CM đặt lúc chia + escalate 2 tầng** dùng bảng `recall_policies` (mới) — 2 khái niệm khác nhau, không gộp.
+| Cột | Ghi chú |
+|---|---|
+| source_group | unique: mkt, mkt_br, bdm, bod, sa, ba, wi, hl |
+| distribute_mode | `ups` / `manager` / `self` |
+| first_team | `booking` / `sale` — kho nhận khách đầu tiên |
+| one_save | bool — lưu một lần chốt luôn các khâu tới Đặt lịch |
+| need_call | bool — có khâu Gọi điện |
+| recall_enabled | bool — tắt thì nguồn này không bao giờ tự thu hồi |
+| recall_no_call, recall_not_updated, recall_after_call, recall_after_booking | số phút, null = không xét mốc đó |
+| updated_by | FK users |
+
+`recall_policies` bên dưới là chuyện khác: hạn mặc định khi quản lý chia tay (`leads.recall_at`) và escalate theo phòng ban.
 
 **recall_policies** (mới, 2026-07-15) — cấu hình recall + escalate theo cấp phòng ban/team, override từ trên xuống
 

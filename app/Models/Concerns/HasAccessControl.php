@@ -188,6 +188,12 @@ trait HasAccessControl
         return $this->effectiveAssignments()->isNotEmpty();
     }
 
+    /** Phạm vi phủ cả công ty (được gán ở node gốc với quyền xem cả nhánh). */
+    public function coversCompany(): bool
+    {
+        return OrgUnit::whereNull('parent_id')->whereIn('id', $this->visibleOrgUnitIds())->exists();
+    }
+
     public function canSeeOrgUnit(int $orgUnitId): bool
     {
         return in_array($orgUnitId, $this->visibleOrgUnitIds(), true);

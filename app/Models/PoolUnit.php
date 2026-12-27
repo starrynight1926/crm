@@ -39,6 +39,32 @@ class PoolUnit extends Model
         return $node;
     }
 
+    /**
+     * Kho người này được thu hồi / chia lead về: mọi kho đang bật thuộc địa điểm (branch) mà họ có phạm vi.
+     * VD DM HCM chọn được cả 207 lẫn 137, không thấy kho Hà Nội.
+     */
+    public static function movableTargetsFor(User $user): \Illuminate\Support\Collection
+    {
+        $units = self::where('is_active', true)->orderBy('path')->get();
+        $mine = self::whereIn('id', $user->visiblePoolUnitIds())->pluck('path');
+
+        $branches = $units->where('kind', 'branch')
+            ->filter(fn (self $b) => $mine->contains(fn ($path) => str_starts_with($path, $b->path)));
+
+        return $units->filter(fn (self $u) => $branches->contains(fn (self $b) => str_starts_with($u->path, $b->path)))->values();
+    }
+
+    /** Phòng ban quản lý kho này: lấy ở chính kho, chưa gắn thì lên kho cha. */
+    public function orgUnit(): ?OrgUnit
+    {
+        for ($node = $this; $node; $node = $node->parent) {
+            $orgId = \DB::table('org_pool_map')->where('pool_unit_id', $node->id)->value('org_unit_id');
+            if ($orgId) return OrgUnit::find($orgId);
+        }
+
+        return null;
+    }
+
     public function subtreeIds(): array
     {
         return self::query()->where('path', 'like', $this->path.'%')->pluck('id')->all();

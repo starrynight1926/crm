@@ -5,6 +5,7 @@ use App\Models\CustomField;
 use App\Models\Lead;
 use App\Services\DistributionEngine;
 use App\Services\Ups\UpsDispatcher;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -280,7 +281,7 @@ new class extends Component
         $keptInPool = 0;
         $upsEmpty = 0;
         foreach ($leads as $lead) {
-            if (in_array($lead->source_group, [Lead::SOURCE_MKT, Lead::SOURCE_MKT_BR], true)) {
+            if (Lead::isUpsBasedSource($lead->source_group) || $lead->source_group === Lead::SOURCE_MKT_BR) {
                 $poolFacId = $this->resolveLeadFacilityPoolId($lead);
                 $picked = $poolFacId ? $ups->pickMkt($poolFacId) : null;
                 if ($picked) {
@@ -314,32 +315,12 @@ new class extends Component
         session()->flash('status', implode(' · ', $parts) . '.');
     }
 
-    /**
-     * 2026-08-10: Thu hồi hàng loạt — clear owner_id, đưa lead về kho team.
-     * Cần perm lead.recall.
-     */
-    public function recallSelected(): void
+    /** Hộp thu hồi (leads.recall-dialog) làm xong. */
+    #[On('leads-recalled')]
+    public function onRecalled(string $message): void
     {
-        abort_unless(auth()->user()->hasPermission('lead.recall'), 403);
-
-        $ids = array_map('intval', $this->selected);
-        $leads = Lead::visibleTo(auth()->user())
-            ->whereIn('id', $ids)
-            ->whereNotNull('owner_id')
-            ->get();
-
-        $engine = app(DistributionEngine::class);
-        $n = 0;
-        foreach ($leads as $lead) {
-            $engine->recall($lead, Lead::POOL_TEAM, auth()->id());
-            $n++;
-        }
-        $skipped = count($ids) - $leads->count();
-
         $this->reset('selected', 'selectAll');
-        $parts = ["Đã thu hồi {$n} lead về kho team"];
-        if ($skipped) $parts[] = "{$skipped} bỏ qua (chưa có owner)";
-        session()->flash('status', implode(' · ', $parts) . '.');
+        session()->flash('status', $message);
     }
 
     /**
@@ -572,16 +553,7 @@ new class extends Component
             ->visibleTo($user)
             ->when(is_array($adminBranchScope) && $adminBranchScope !== [], fn ($q) => $q->whereIn('org_unit_id', $adminBranchScope))
             ->with(['owner', 'receiver', 'orgUnit', 'customValues'])
-            ->when($this->search, function ($q) {
-                $normalized = Lead::normalizePhone($this->search);
-                $needle = trim($this->search);
-                $q->where(fn ($qq) => $qq
-                    ->where('name', 'like', "%{$needle}%")
-                    ->orWhere('code', 'like', "%{$needle}%")
-                    ->when($normalized, fn ($qqq) => $qqq->orWhere('phone', $normalized))
-                    // Phase C1.b rev4 2026-08-01: search theo mã booking sbooking (BKG-...).
-                    ->orWhereHas('bookingLogs', fn ($bl) => $bl->where('sbooking_booking_ma', 'like', "%{$needle}%")));
-            })
+            ->search($this->search)
             ->when($this->fClassification, fn ($q) => $q->where('classification', $this->fClassification))
             ->when($this->fNguon, fn ($q) => $q->where('source_group', $this->fNguon))
             ->when($this->fDateFrom, fn ($q) => $q->where('received_date', '>=', $this->fDateFrom))
@@ -833,7 +805,7 @@ new class extends Component
             <h1 class="text-xl md:text-3xl font-bold mb-1">Danh sách khách hàng</h1>
             <p class="text-xs md:text-sm text-ink/60 hidden sm:block">Quản lý và theo dõi các khách hàng tiềm năng trên tất cả các kênh.</p>
         </div>
-        <div class="flex flex-wrap items-center gap-2 md:gap-3">
+        <div class="w-full md:w-auto flex flex-wrap items-center gap-2 md:gap-3 m-tabs">
             @if (auth()->user()->is_admin || auth()->user()->email === 'admin@longevity.com.vn')
                 <a href="{{ route('simple-booking') }}"
                    class="text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 px-3 md:px-4 py-2 md:py-2.5 rounded-md">
@@ -852,7 +824,7 @@ new class extends Component
             @endif
             @if (auth()->user()->hasPermission('lead.create'))
                 <a href="{{ route('leads.create') }}"
-                   class="bg-gold-600 hover:bg-gold-700 text-white font-semibold px-5 py-2.5 rounded-md text-sm">
+                   class="order-first md:order-none bg-gold-600 hover:bg-gold-700 text-white font-semibold px-4 md:px-5 py-2 md:py-2.5 rounded-md text-sm">
                     + Thêm mới lead
                 </a>
             @endif
@@ -874,7 +846,7 @@ new class extends Component
             'rose'    => 'ring-2 ring-rose-500',
         ];
     @endphp
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-4 md:mb-5">
         @foreach ($statsWidgets as $w)
             @php
                 $isActive = $w['kind'] === 'phase'
@@ -885,28 +857,28 @@ new class extends Component
                     : "setBookingStatusFilter('{$w['key']}')";
             @endphp
             <button type="button" wire:click="{{ $clickExpr }}"
-                class="text-left block border-2 rounded-xl p-4 shadow-card transition-all {{ $statColorMap[$w['color']] }} {{ $isActive ? $statColorActive[$w['color']] : '' }}">
+                class="text-left block border-2 rounded-xl p-3 md:p-4 shadow-card transition-all {{ $statColorMap[$w['color']] }} {{ $isActive ? $statColorActive[$w['color']] : '' }}">
                 <div class="text-3xl font-extrabold tabular-nums leading-none mb-1">{{ number_format($w['value']) }}</div>
                 <div class="font-bold text-sm">{{ $w['label'] }}</div>
-                <div class="text-[11px] opacity-70 mt-1 leading-snug">{{ $w['desc'] }}</div>
+                <div class="hidden md:block text-[11px] opacity-70 mt-1 leading-snug">{{ $w['desc'] }}</div>
             </button>
         @endforeach
     </div>
 
     {{-- Bộ lọc — chỉ hiện khi cột tương ứng đang bật (Phase 6.19) --}}
-    <div class="bg-white border border-gold-200 rounded-xl shadow-card px-5 py-4 mb-5 flex flex-wrap items-end gap-3">
+    <div x-data="{ more: false }" :class="more && 'is-open'" class="m-filter bg-white border border-gold-200 rounded-xl shadow-card px-4 md:px-5 py-3 md:py-4 mb-4 md:mb-5 grid grid-cols-2 md:flex md:flex-wrap items-end gap-3">
         @if ($this->colVisible('received_date'))
-            <div class="min-w-[130px] flex-1">
+            <div class="m-more md:min-w-[130px] flex-1">
                 <label class="block text-xs font-semibold text-ink/50 mb-1">Từ ngày</label>
                 <x-date-input field="fDateFrom" class="px-2.5 py-2" />
             </div>
-            <div class="min-w-[130px] flex-1">
+            <div class="m-more md:min-w-[130px] flex-1">
                 <label class="block text-xs font-semibold text-ink/50 mb-1">Đến ngày</label>
                 <x-date-input field="fDateTo" class="px-2.5 py-2" />
             </div>
         @endif
         @if ($this->colVisible('nguon'))
-            <div class="min-w-[140px] flex-1">
+            <div class="m-more md:min-w-[140px] flex-1">
                 <label class="block text-xs font-semibold text-ink/50 mb-1">Nguồn khách</label>
                 <select wire:model.live="fNguon" class="w-full border border-gold-200 rounded-md px-2.5 py-2 text-sm bg-white focus:outline-none focus:border-gold-500">
                     <option value="">Tất cả 7 nguồn</option>
@@ -917,7 +889,7 @@ new class extends Component
             </div>
         @endif
         @if ($this->colVisible('classification'))
-            <div class="min-w-[160px] flex-1">
+            <div class="m-more md:min-w-[160px] flex-1">
                 <label class="block text-xs font-semibold text-ink/50 mb-1">Danh mục</label>
                 <select wire:model.live="fClassification" class="w-full border border-gold-200 rounded-md px-2.5 py-2 text-sm bg-white focus:outline-none focus:border-gold-500">
                     <option value="">Tất cả</option>
@@ -927,7 +899,7 @@ new class extends Component
                 </select>
             </div>
         @endif
-        <div class="min-w-[180px] flex-1">
+        <div class="m-more md:min-w-[180px] flex-1">
             <label class="block text-xs font-semibold text-ink/50 mb-1">Trạng thái (7 phase)</label>
             <select wire:model.live="fPhase" class="w-full border border-gold-200 rounded-md px-2.5 py-2 text-sm bg-white focus:outline-none focus:border-gold-500">
                 <option value="">Tất cả</option>
@@ -936,11 +908,12 @@ new class extends Component
                 @endforeach
             </select>
         </div>
-        <div class="min-w-[180px] flex-[2]">
-            <label class="block text-xs font-semibold text-ink/50 mb-1">Tìm kiếm</label>
+        <div class="order-first md:order-none col-span-2 md:min-w-[180px] flex-[2]">
+            <label class="hidden md:block text-xs font-semibold text-ink/50 mb-1">Tìm kiếm</label>
             <input type="search" wire:model.live.debounce.300ms="search" placeholder="Tên / SĐT / mã KH / mã booking (BKG-…)"
                    class="w-full border border-gold-200 rounded-md px-2.5 py-2 text-sm focus:outline-none focus:border-gold-500">
         </div>
+        <button type="button" @click="more = ! more" class="md:hidden col-span-2 text-sm font-semibold text-gold-700" x-text="more ? 'Thu gọn bộ lọc' : 'Lọc theo ngày, nguồn, trạng thái'">Lọc theo ngày, nguồn, trạng thái</button>
     </div>
 
     {{-- Thanh thao tác hàng loạt --}}
@@ -952,7 +925,7 @@ new class extends Component
                         class="text-sm font-semibold text-blue-700 border border-blue-300 hover:bg-blue-50 px-4 py-1.5 rounded-md">⚡ Chia tự động</button>
             @endif
             @if (auth()->user()->hasPermission('lead.recall'))
-                <button wire:click="recallSelected" wire:confirm="Thu hồi {{ count($selected) }} lead — xoá tên sale, đưa về kho team?"
+                <button wire:click="$dispatch('open-recall', { ids: $wire.selected })"
                         class="text-sm font-semibold text-amber-700 border border-amber-300 hover:bg-amber-50 px-4 py-1.5 rounded-md">↩ Thu hồi</button>
             @endif
             @if ($canDelete)
@@ -966,7 +939,7 @@ new class extends Component
     {{-- Bảng --}}
     <div class="bg-white border border-gold-200 rounded-xl shadow-card overflow-x-auto">
         {{-- Thanh chọn cột --}}
-        <div class="px-5 py-2.5 border-b border-gold-100 flex items-center justify-between">
+        <div class="px-4 md:px-5 py-2.5 border-b border-gold-100 flex items-center justify-between">
             <span class="text-xs text-ink/40">Hiển thị {{ count($visibleCols) }}/{{ count($tableColumns) }} cột</span>
             <div class="relative" x-data="{
                     open: false,
@@ -1018,25 +991,25 @@ new class extends Component
             <thead>
                 <tr class="text-left text-xs uppercase tracking-wider text-ink/50 bg-gold-50/60">
                     @if ($canDelete)
-                        <th class="px-4 py-3 font-semibold w-10">
+                        <th class="px-3 py-3 font-semibold w-10">
                             <input type="checkbox" wire:model.live="selectAll" class="rounded border-gold-300 text-gold-600 w-4 h-4">
                         </th>
                     @endif
-                    <th class="px-4 py-3 font-semibold w-12">STT</th>
-                    @if ($this->colVisible('code'))        <th class="px-4 py-3 font-semibold">Mã KH</th> @endif
-                    @if ($this->colVisible('received_date'))<th class="px-4 py-3 font-semibold">Ngày</th> @endif
-                    @if ($this->colVisible('page'))        <th class="px-4 py-3 font-semibold">Page</th> @endif
-                    @if ($this->colVisible('name'))        <th class="px-4 py-3 font-semibold">Tên khách hàng</th> @endif
-                    @if ($this->colVisible('phone'))       <th class="px-4 py-3 font-semibold">SĐT</th> @endif
-                    @if ($this->colVisible('nguon'))       <th class="px-4 py-3 font-semibold">Nguồn</th> @endif
-                    @if ($this->colVisible('classification'))<th class="px-4 py-3 font-semibold">Phân loại</th> @endif
-                    @if ($this->colVisible('region'))      <th class="px-4 py-3 font-semibold">Cơ sở</th> @endif
-                    @if ($this->colVisible('status'))      <th class="px-4 py-3 font-semibold">Trạng thái</th> @endif
-                    @if ($this->colVisible('tele'))        <th class="px-4 py-3 font-semibold">Tele phụ trách</th> @endif
-                    @if ($this->colVisible('sale'))        <th class="px-4 py-3 font-semibold">Sale tiếp đón</th> @endif
-                    @if ($this->colVisible('importer'))    <th class="px-4 py-3 font-semibold">Người up</th> @endif
+                    <th class="px-3 py-3 font-semibold w-12">STT</th>
+                    @if ($this->colVisible('code'))        <th class="px-3 py-3 font-semibold">Mã KH</th> @endif
+                    @if ($this->colVisible('received_date'))<th class="px-3 py-3 font-semibold">Ngày</th> @endif
+                    @if ($this->colVisible('page'))        <th class="px-3 py-3 font-semibold">Page</th> @endif
+                    @if ($this->colVisible('name'))        <th class="px-3 py-3 font-semibold">Tên khách hàng</th> @endif
+                    @if ($this->colVisible('phone'))       <th class="px-3 py-3 font-semibold">SĐT</th> @endif
+                    @if ($this->colVisible('nguon'))       <th class="px-3 py-3 font-semibold">Nguồn</th> @endif
+                    @if ($this->colVisible('classification'))<th class="px-3 py-3 font-semibold">Phân loại</th> @endif
+                    @if ($this->colVisible('region'))      <th class="px-3 py-3 font-semibold">Cơ sở</th> @endif
+                    @if ($this->colVisible('status'))      <th class="px-3 py-3 font-semibold">Trạng thái</th> @endif
+                    @if ($this->colVisible('tele'))        <th class="px-3 py-3 font-semibold">Tele phụ trách</th> @endif
+                    @if ($this->colVisible('sale'))        <th class="px-3 py-3 font-semibold">Sale tiếp đón</th> @endif
+                    @if ($this->colVisible('importer'))    <th class="px-3 py-3 font-semibold">Người up</th> @endif
                     @if ($canUpdate || $canDelete)
-                        <th class="px-4 py-3 font-semibold text-right">Thao tác</th>
+                        <th class="px-3 py-3 font-semibold text-right md:sticky right-0 z-10 bg-gold-50">Thao tác</th>
                     @endif
                 </tr>
             </thead>
@@ -1046,31 +1019,31 @@ new class extends Component
                         // 2026-09-04 (Phase 6.26): bôi màu dịu cả dòng theo trạng thái khách sync
                         // từ sbooking — sale dễ nhận biết lead nào đã tới / trễ / hủy (giống UI sbooking dashboard).
                         $__rowTint = match ($lead->booking_status ?? null) {
-                            \App\Models\Lead::BOOKING_KHACH_DA_TOI  => 'bg-green-50/70 hover:bg-green-100/70',
-                            \App\Models\Lead::BOOKING_KHACH_TOI_TRE => 'bg-amber-50/70 hover:bg-amber-100/70',
-                            \App\Models\Lead::BOOKING_KHACH_HUY     => 'bg-red-50/70 hover:bg-red-100/70',
-                            \App\Models\Lead::BOOKING_DA_XONG       => 'bg-purple-50/70 hover:bg-purple-100/70',
-                            default                                  => 'hover:bg-gold-50/40',
+                            \App\Models\Lead::BOOKING_KHACH_DA_TOI  => 'bg-green-50 hover:bg-green-100',
+                            \App\Models\Lead::BOOKING_KHACH_TOI_TRE => 'bg-amber-50 hover:bg-amber-100',
+                            \App\Models\Lead::BOOKING_KHACH_HUY     => 'bg-red-50 hover:bg-red-100',
+                            \App\Models\Lead::BOOKING_DA_XONG       => 'bg-purple-50 hover:bg-purple-100',
+                            default                                  => 'bg-white hover:bg-gold-50',
                         };
                     @endphp
                     <tr class="{{ $__rowTint }} cursor-pointer" onclick="window.location='{{ $lead->canOpenEditForm(auth()->user()) ? route('leads.edit', $lead) : route('leads.show', $lead) }}'">
                         @if ($canDelete)
-                            <td class="px-4 py-3" onclick="event.stopPropagation()">
+                            <td class="px-3 py-3" onclick="event.stopPropagation()">
                                 <input type="checkbox" wire:model.live="selected" value="{{ $lead->id }}" class="rounded border-gold-300 text-gold-600 w-4 h-4">
                             </td>
                         @endif
-                        <td class="px-4 py-3 text-ink/50">{{ $leads->firstItem() + $loop->index }}</td>
+                        <td class="px-3 py-3 text-ink/50">{{ $leads->firstItem() + $loop->index }}</td>
                         @if ($this->colVisible('code'))
-                            <td class="px-4 py-3 font-mono text-xs text-gold-700">{{ $lead->code ?: '—' }}</td>
+                            <td class="px-3 py-3 font-mono text-xs text-gold-700">{{ $lead->code ?: '—' }}</td>
                         @endif
                         @if ($this->colVisible('received_date'))
-                            <td class="px-4 py-3">{{ $lead->received_date->format('d/m/Y') }}</td>
+                            <td class="px-3 py-3">{{ $lead->received_date->format('d/m/Y') }}</td>
                         @endif
                         @if ($this->colVisible('page'))
-                            <td class="px-4 py-3 text-ink/60">{{ $lead->page ?: '—' }}</td>
+                            <td class="px-3 py-3 text-ink/60 whitespace-normal">{{ $lead->page ?: '—' }}</td>
                         @endif
                         @if ($this->colVisible('name'))
-                            <td class="px-4 py-3 font-semibold text-gold-700">
+                            <td class="px-3 py-3 font-semibold text-gold-700 whitespace-normal min-w-[11rem]">
                                 {{ $lead->name }}
                                 @if ($lead->no_phone)
                                     <span title="Khách thiếu SĐT (Missing Info)" class="ml-1 text-amber-600">⚠️</span>
@@ -1078,10 +1051,10 @@ new class extends Component
                             </td>
                         @endif
                         @if ($this->colVisible('phone'))
-                            <td class="px-4 py-3 font-mono">{{ $lead->phoneFor(auth()->user()) }}</td>
+                            <td class="px-3 py-3 font-mono">{{ $lead->phoneFor(auth()->user()) }}</td>
                         @endif
                         @if ($this->colVisible('nguon'))
-                            <td class="px-4 py-3">
+                            <td class="px-3 py-3">
                                 @if ($lead->source_group)
                                     <span class="text-xs bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
                                         {{ \App\Models\Lead::SOURCE_GROUPS[$lead->source_group] ?? $lead->source_group }}
@@ -1090,7 +1063,7 @@ new class extends Component
                             </td>
                         @endif
                         @if ($this->colVisible('classification'))
-                            <td class="px-4 py-3">
+                            <td class="px-3 py-3">
                                 @if ($lead->classification)
                                     @php
                                         $__clsClass = $lead->classification === 'recall' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-700';
@@ -1100,11 +1073,11 @@ new class extends Component
                             </td>
                         @endif
                         @if ($this->colVisible('region'))
-                            <td class="px-4 py-3 text-ink/70 text-xs font-mono">{{ $lead->facilityShortLabel() ?: '—' }}</td>
+                            <td class="px-3 py-3 text-ink/70 text-xs font-mono">{{ $lead->facilityShortLabel() ?: '—' }}</td>
                         @endif
                         @if ($this->colVisible('status'))
-                            <td class="px-4 py-3">
-                                <span class="text-xs font-medium px-2 py-1 rounded bg-gold-50 border border-gold-200 text-gold-800">
+                            <td class="px-3 py-3 whitespace-normal min-w-[8rem]">
+                                <span class="inline-block text-xs font-medium px-2 py-1 rounded bg-gold-50 border border-gold-200 text-gold-800">
                                     {{ $lead->pipelineLabel() }}
                                 </span>
                             </td>
@@ -1114,16 +1087,16 @@ new class extends Component
                             $__trio = ($this->colVisible('tele') || $this->colVisible('sale')) ? $lead->handlerTrio() : null;
                         @endphp
                         @if ($this->colVisible('tele'))
-                            <td class="px-4 py-3 text-ink/80">{{ $__trio['booking']?->name ?: '—' }}</td>
+                            <td class="px-3 py-3 text-ink/80 whitespace-normal min-w-[8rem]">{{ $__trio['booking']?->name ?: '—' }}</td>
                         @endif
                         @if ($this->colVisible('sale'))
-                            <td class="px-4 py-3 text-ink/80">{{ $__trio['sale']?->name ?: '—' }}</td>
+                            <td class="px-3 py-3 text-ink/80 whitespace-normal min-w-[8rem]">{{ $__trio['sale']?->name ?: '—' }}</td>
                         @endif
                         @if ($this->colVisible('importer'))
-                            <td class="px-4 py-3 text-ink/70 text-xs">{{ $lead->importer?->name ?: '—' }}</td>
+                            <td class="px-3 py-3 text-ink/70 text-xs whitespace-normal min-w-[7rem]">{{ $lead->importer?->name ?: '—' }}</td>
                         @endif
                         @if ($canUpdate || $canDelete)
-                            <td class="px-4 py-3 text-right" onclick="event.stopPropagation()">
+                            <td class="px-3 py-3 text-right md:sticky right-0 z-10 bg-inherit" onclick="event.stopPropagation()">
                                 <div class="flex items-center justify-end gap-1.5">
                                     @if ($canUpdate)
                                         <a href="{{ route('leads.edit', $lead) }}" title="Sửa"
@@ -1257,4 +1230,6 @@ new class extends Component
             </div>
         </div>
     @endif
+
+    <livewire:leads.recall-dialog key="recall-dialog" />
 </div>

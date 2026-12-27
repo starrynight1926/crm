@@ -68,6 +68,7 @@ Route::middleware('auth')->group(function () {
         ->middleware('permission:role.manage')->name('settings.notifications');
     Route::view('/settings/notification-log', 'settings.notification-log')
         ->middleware('permission:role.manage')->name('settings.notification-log');
+    Route::view('/settings/source-flow', 'settings.source-flow')->middleware('permission:rule.manage')->name('settings.source-flow');
     Route::view('/settings/booking-connection', 'settings.booking-connection')->name('settings.booking-connection');
     Route::view('/settings/fields', 'settings.fields')->middleware('permission:field.manage')->name('settings.fields');
     Route::view('/settings/field-approvals', 'settings.field-approvals')->middleware('permission:field.approve')->name('settings.field-approvals');

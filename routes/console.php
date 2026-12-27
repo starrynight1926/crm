@@ -8,15 +8,10 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-// Thu hồi lead quá SLA (chỉ tác dụng khi có policy mode=auto)
-Schedule::command('leads:recall-overdue')->everyTenMinutes();
-
-// Phase 6.6 — 3 job vòng đời lead
-Schedule::command('leads:process-recalls')->dailyAt('00:30');
-// B1d (2026-08-14): MKT-specific 3-tier recall (1d/3d/30d).
-Schedule::command('leads:process-mkt-recalls')->hourly();
-// 2026-09-07: MKT — Tele không ghi cuộc gọi trong 10' sau khi UPS chia → thu hồi về kho cơ sở (theo spec MKT List).
-Schedule::command('leads:recall-mkt-idle-no-call --minutes=10')->everyMinute();
+// Thu hồi khách quá hạn theo luật từng nguồn (Thiết lập > Sơ đồ luồng theo nguồn).
+// Mốc "chưa gọi" có thể ngắn vài phút nên xét mỗi phút, các mốc còn lại 10 phút một lần.
+Schedule::command('leads:recall --fast')->everyMinute()->withoutOverlapping(10);
+Schedule::command('leads:recall')->everyTenMinutes()->withoutOverlapping(10);
 // Gửi lại booking chưa tới sbooking + kéo thay đổi bên sbooking. PHẢI đứng trước auto-cancel-late:
 // lệnh đó chỉ hủy booking đã đồng bộ khi dữ liệu sbooking vừa được kéo.
 Schedule::command('bookings:sync')->everyFiveMinutes()->withoutOverlapping(10);
@@ -25,17 +20,12 @@ Schedule::command('bookings:auto-cancel-late')->everyFiveMinutes();
 Schedule::command('leads:process-escalates')->dailyAt('02:00');
 Schedule::command('leads:mark-overdue-booking')->dailyAt('02:15');
 
-// Miền Nam: recall lead phase Booking idle về kho team booking. Bật/tắt + số ngày cấu hình qua Vận hành › Cài đặt.
-Schedule::command('leads:recall-idle-booking-hcm')->dailyAt('02:30');
-
-// 2026-08-04 — Thu hồi theo quy tắc PKD (col 1-3 sau 1 ngày, col 4-5 sau 3 ngày).
-// 2026-08-07: mặc định áp mọi lead cá nhân; chỉ skip nếu skip_recall=true (CM tick "Không thu hồi").
-// Ngưỡng lấy mặc định của lệnh: 1440' và 4320'.
-Schedule::command('leads:recall-by-columns')->hourly();
-
 // Aggregate hôm nay mỗi lượt cron (5 phút); chốt cứng hôm qua sau nửa đêm
 Schedule::command('stats:aggregate')->everyFiveMinutes();
 Schedule::command('stats:aggregate', ['--from' => now()->subDay()->toDateString()])->dailyAt('00:30');
+
+// Danh mục Booking (dịch vụ, phòng, bác sĩ, tài khoản): Booking tự báo khi sửa, lượt này là lưới đỡ.
+Schedule::command('sb:sync-all')->hourly();
 
 // Kéo lead từ Ads API mỗi 15 phút
 Schedule::command('ads:sync')->everyFifteenMinutes();

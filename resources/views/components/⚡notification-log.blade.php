@@ -66,7 +66,7 @@ new class extends Component
     </div>
 
     <div class="bg-white border border-gold-200 rounded-lg p-4 mb-4">
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div class="grid grid-cols-2 lg:grid-cols-6 gap-3">
             <div>
                 <label class="text-xs text-ink/60 block mb-1">Người nhận</label>
                 <select wire:model.live="userId" class="w-full border-gold-200 rounded-md text-sm">

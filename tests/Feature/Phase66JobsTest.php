@@ -41,42 +41,6 @@ class Phase66JobsTest extends TestCase
         ], $attrs));
     }
 
-    public function test_process_recalls_thu_hoi_lead_het_han(): void
-    {
-        $lead = $this->makeLead([
-            'pool_level' => Lead::POOL_PERSONAL,
-            'owner_id' => $this->sale->id,
-            'org_unit_id' => $this->teamA->id,
-            'recall_at' => now()->subMinute(),
-            'is_permanent_assignment' => false,
-            'assigned_at' => now()->subDay(),
-        ]);
-
-        $this->artisan('leads:process-recalls')->assertSuccessful();
-
-        $lead->refresh();
-        $this->assertSame(Lead::POOL_TEAM, $lead->pool_level, 'Lead phải về pool team');
-        $this->assertNull($lead->owner_id, 'owner đã bị bỏ');
-        $this->assertNull($lead->recall_at, 'recall_at reset');
-        $this->assertTrue(LeadDistributionLog::where('lead_id', $lead->id)
-            ->where('action', LeadDistributionLog::ACTION_RECALL)->exists());
-    }
-
-    public function test_process_recalls_bo_qua_lead_chia_vinh_vien(): void
-    {
-        $lead = $this->makeLead([
-            'pool_level' => Lead::POOL_PERSONAL,
-            'owner_id' => $this->sale->id,
-            'org_unit_id' => $this->teamA->id,
-            'recall_at' => now()->subDay(),
-            'is_permanent_assignment' => true,
-        ]);
-
-        $this->artisan('leads:process-recalls')->assertSuccessful();
-        $lead->refresh();
-        $this->assertSame(Lead::POOL_PERSONAL, $lead->pool_level, 'Chia vĩnh viễn không bị thu hồi tự động');
-    }
-
     public function test_process_escalates_len_cap_cha_khi_qua_han(): void
     {
         DB::table('recall_policies')->insert([

@@ -1119,7 +1119,7 @@ new class extends Component
         @if ($selectedTemplateId && ($selectedTpl = $templates->firstWhere('id', (int) $selectedTemplateId)))
             <div class="mt-4 border border-gold-100 rounded-lg p-4 bg-gold-50/30">
                 <div class="text-sm font-bold text-ink/70 mb-2">Trường của mẫu "{{ $selectedTpl->name }}"</div>
-                <table class="w-full text-xs">
+                <table data-no-cards class="w-full text-xs">
                     <thead>
                         <tr class="text-left text-ink/50 border-b border-gold-200">
                             <th class="py-1.5 pr-4 font-semibold">Cột file</th>
@@ -1250,7 +1250,7 @@ new class extends Component
                     <strong>Chú ý:</strong> những cột không được khớp (map) ở bước trên sẽ không được nhập vào hệ thống. Trường hợp có dòng sai định dạng, toàn bộ quá trình nhập sẽ bị hủy — phải sửa file rồi upload lại.
                 </p>
                 <div class="max-h-[420px] overflow-auto border border-gold-100 rounded">
-                    <table class="w-full text-xs whitespace-nowrap">
+                    <table data-no-cards class="w-full text-xs whitespace-nowrap">
                         <thead class="sticky top-0 z-10">
                             <tr class="text-left bg-gold-50 text-ink/60 uppercase tracking-wider">
                                 <th class="px-2 py-2 font-semibold w-10 text-center">#</th>

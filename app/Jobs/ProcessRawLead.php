@@ -41,7 +41,7 @@ class ProcessRawLead implements ShouldQueue
         if ($raw->status === RawLead::STATUS_PROCESSED && $raw->clean_lead_id) {
             $lead = Lead::find($raw->clean_lead_id);
             if ($lead && $lead->pool_level !== Lead::POOL_PERSONAL) {
-                app(\App\Services\DistributionEngine::class)->distribute($lead);
+                $this->distributeBySource($lead);
             }
 
             return;
@@ -217,7 +217,7 @@ class ProcessRawLead implements ShouldQueue
         // 2026-08-05: cột "Phương thức chia" (import xlsx trực page) — auto UPS hoặc thả kho theo perm.
         //   Payload key '_distribution_target' đã được parse ở LeadImport (auto | pool:<id>).
         //   Strict gate: pool ngoài phạm vi quyền user → HỦY BỎ upload (xóa lead vừa tạo + fail raw).
-        if (! empty($payload['_distribution_target']) && $sourceGroup === Lead::SOURCE_MKT) {
+        if (! empty($payload['_distribution_target']) && Lead::isUpsBasedSource($sourceGroup)) {
             $target = $payload['_distribution_target'];
             $uploader = $importedBy ? \App\Models\User::find($importedBy) : null;
 
@@ -259,8 +259,24 @@ class ProcessRawLead implements ShouldQueue
             return;
         }
 
-        // Không có/không khớp CHIA CHO → vào kho chung, engine chia số chạy ngay.
-        app(\App\Services\DistributionEngine::class)->distribute($lead);
+        // Không có/không khớp CHIA CHO → theo cách chia của nguồn.
+        $this->distributeBySource($lead);
+    }
+
+    /**
+     * Người nhập giữ luôn, hoặc để engine chia ngay từ kho chung.
+     * Nguồn quản lý chia tay: engine chỉ áp rule đã cấu hình, không tự lấy người trong UPS list.
+     */
+    private function distributeBySource(Lead $lead): void
+    {
+        $importer = Lead::isSelfOwnedSource($lead->source_group) ? User::find($lead->imported_by) : null;
+        if ($importer) {
+            $this->assignToOwner($lead, $importer);
+
+            return;
+        }
+        app(\App\Services\DistributionEngine::class)
+            ->distribute($lead, ups: ! Lead::isCmAssignedSource($lead->source_group));
     }
 
     /**

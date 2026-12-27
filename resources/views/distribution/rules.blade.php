@@ -6,7 +6,7 @@
 
 @section('content')
     {{-- Tabs: Chia thủ công | Chia tự động --}}
-    <div class="border-b border-gold-200 mb-6 flex gap-1 text-sm font-semibold uppercase tracking-wide">
+    <div class="border-b border-gold-200 mb-6 flex gap-1 text-sm font-semibold uppercase tracking-wide m-tabs">
         <a href="{{ route('distribution.rules', ['tab' => 'manual']) }}"
            class="px-4 py-3 border-b-2 -mb-px {{ $tab === 'manual' ? 'border-gold-600 text-gold-700' : 'border-transparent text-ink/50 hover:text-gold-700' }}">
             Chia thủ công

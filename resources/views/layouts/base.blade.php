@@ -60,6 +60,7 @@
         .overflow-x-auto { -webkit-overflow-scrolling: touch; }
     </style>
     {{-- Alpine.js KHÔNG nạp riêng: Livewire đã bundle sẵn Alpine, nạp 2 instance sẽ làm wire:click chập chờn --}}
+    @include('partials.mobile-ui')
     @livewireStyles
 </head>
 <body class="bg-cream text-ink font-sans antialiased min-h-screen">

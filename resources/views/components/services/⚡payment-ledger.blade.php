@@ -62,23 +62,23 @@ new class extends Component
     </div>
 
     {{-- Stats --}}
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-        <div class="bg-white border border-gold-200 rounded-xl shadow-card p-5">
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 mb-6">
+        <div class="bg-white border border-gold-200 rounded-xl shadow-card p-4 sm:p-5">
             <div class="text-xs font-semibold uppercase tracking-widest text-ink/50 mb-2">Thực thu hôm nay</div>
-            <div class="text-2xl font-extrabold font-mono text-green-700">{{ number_format($stats['today'], 0, ',', '.') }}₫</div>
+            <div class="text-xl sm:text-2xl font-extrabold font-mono text-green-700">{{ number_format($stats['today'], 0, ',', '.') }}₫</div>
         </div>
-        <div class="bg-white border border-gold-200 rounded-xl shadow-card p-5">
+        <div class="bg-white border border-gold-200 rounded-xl shadow-card p-4 sm:p-5">
             <div class="text-xs font-semibold uppercase tracking-widest text-ink/50 mb-2">Thực thu tháng {{ now()->format('m/Y') }}</div>
-            <div class="text-2xl font-extrabold font-mono text-green-700">{{ number_format($stats['month'], 0, ',', '.') }}₫</div>
+            <div class="text-xl sm:text-2xl font-extrabold font-mono text-green-700">{{ number_format($stats['month'], 0, ',', '.') }}₫</div>
         </div>
-        <div class="bg-white border border-gold-200 rounded-xl shadow-card p-5">
+        <div class="col-span-2 sm:col-span-1 bg-white border border-gold-200 rounded-xl shadow-card p-4 sm:p-5">
             <div class="text-xs font-semibold uppercase tracking-widest text-ink/50 mb-2">Tổng công nợ còn lại</div>
-            <div class="text-2xl font-extrabold font-mono {{ $stats['debt'] > 0 ? 'text-red-600' : 'text-ink/40' }}">{{ number_format($stats['debt'], 0, ',', '.') }}₫</div>
+            <div class="text-xl sm:text-2xl font-extrabold font-mono {{ $stats['debt'] > 0 ? 'text-red-600' : 'text-ink/40' }}">{{ number_format($stats['debt'], 0, ',', '.') }}₫</div>
         </div>
     </div>
 
     {{-- Tabs --}}
-    <div class="border-b border-gold-200 mb-5 flex gap-1 text-sm font-semibold uppercase tracking-wide">
+    <div class="border-b border-gold-200 mb-5 flex gap-1 text-sm font-semibold uppercase tracking-wide m-tabs">
         <button wire:click="$set('tab', 'payments')" class="px-4 py-3 border-b-2 -mb-px {{ $tab === 'payments' ? 'border-gold-600 text-gold-700' : 'border-transparent text-ink/50 hover:text-gold-700' }}">Sổ thu tiền</button>
         <button wire:click="$set('tab', 'outstanding')" class="px-4 py-3 border-b-2 -mb-px {{ $tab === 'outstanding' ? 'border-gold-600 text-gold-700' : 'border-transparent text-ink/50 hover:text-gold-700' }}">
             Công nợ <span class="ml-1 text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full">{{ $withDebt->count() }}</span>

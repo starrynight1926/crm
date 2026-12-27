@@ -309,7 +309,7 @@ new class extends Component
     <div class="flex flex-wrap items-center gap-3 mb-4">
         <h2 class="text-lg font-semibold text-ink">Tổng quan</h2>
         <span class="text-xs text-ink/50">— {{ $this->periodRangeLabel() }}</span>
-        <div class="inline-flex rounded-md border border-gold-200 overflow-hidden text-xs">
+        <div class="inline-flex max-w-full rounded-md border border-gold-200 overflow-hidden text-xs m-tabs">
             @foreach ([
                 'today' => 'Hôm nay',
                 'week' => 'Tuần',

@@ -80,8 +80,7 @@ class BookingEventHandler
                     // + mark sale busy + broadcast realtime để sbooking không phải F5.
                     // 2026-08-04 fix Bug U7: BỎ QUA auto-chia nếu chưa chốt UPS hôm nay ở cơ sở đó
                     // (trước đây pickGreet không check UpsDailyConfirm → chia dù chưa chốt).
-                    // 2026-09-04 fix: UPS pickGreet CHỈ chạy khi lead thuộc SOURCES_UPS_BASED
-                    //   (MKT/MKT_BR) VÀ chưa có owner. Trước đây cứ da_toi là chia lại,
+                    // 2026-09-04 fix: UPS pickGreet CHỈ chạy khi nguồn chia theo UPS list VÀ chưa có owner. Trước đây cứ da_toi là chia lại,
                     //   ghi đè Sale phụ trách của SA/BA/BOD/WI/CM (lead đã có sale rõ từ đầu)
                     //   — user báo: nguồn SA Hoài Như đặt, check-in lại bị chia sang slot UPS.
                     if ($newStatus === Lead::BOOKING_KHACH_DA_TOI

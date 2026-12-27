@@ -35,7 +35,7 @@ class PoolUnitSeeder extends Seeder
                 ['code' => 'pool-cs-hcm-1', 'name' => 'CS1: 207 Nguyễn Văn Thủ', 'kind' => 'facility', 'children' => [
                     ['code' => 'pool-cs-hcm-1-kd', 'name' => 'Phòng Kinh Doanh', 'kind' => 'department'],
                 ]],
-                ['code' => 'pool-cs-hcm-2', 'name' => '137 Nguyễn Chí Thanh', 'kind' => 'facility', 'is_active' => false],
+                ['code' => 'pool-cs-hcm-2', 'name' => '137 Nguyễn Chí Thanh', 'kind' => 'facility', 'is_active' => true],
             ]],
         ];
 

@@ -53,7 +53,7 @@ new class extends Component
     }
 }; ?>
 
-<div x-data="{ menu: false }" @click.outside="menu = false" class="fixed bottom-5 right-5 z-[9999]">
+<div x-data="{ menu: false }" @click.outside="menu = false" class="fixed bottom-4 right-4 md:bottom-5 md:right-5 z-[9999]">
     {{-- Popover 2 mục — 2026-09-04: gộp trigger "tạo" + "danh sách" vào 1 bubble. --}}
     <div x-show="menu" x-cloak x-transition
          class="absolute bottom-16 right-0 min-w-[220px] bg-white rounded-xl shadow-2xl border border-gold-100 overflow-hidden">
@@ -72,7 +72,7 @@ new class extends Component
     {{-- Bubble "?" duy nhất --}}
     <button type="button" @click="menu = !menu"
             title="Hỗ trợ"
-            class="w-14 h-14 rounded-full bg-gold-600 hover:bg-gold-700 text-white shadow-lg flex items-center justify-center text-2xl font-bold transition-transform hover:scale-110">
+            class="w-11 h-11 md:w-14 md:h-14 rounded-full bg-gold-600 hover:bg-gold-700 text-white shadow-lg flex items-center justify-center text-xl md:text-2xl font-bold transition-transform hover:scale-110">
         ?
     </button>
 

@@ -122,6 +122,28 @@ Mỗi lead có `source_group` (1 trong 6 nhóm) quyết định luồng đi:
 
 **Ghi chú luồng "Bạn giới thiệu" & "Khách tự đến"**: hai luồng này thay thế cơ chế "add lead thủ công không nguồn" — mọi lead tạo tay từ nhân viên đều phải chọn 1 trong 2 nhóm này (nhân viên phổ thông chỉ thấy 2 lựa chọn); các nhóm 1-3 chỉ hiện với người có quyền tương ứng; nhóm 5 chỉ hiện với người có `lead.distribute_ctv`.
 
+### 6.4 Sơ đồ luồng theo nguồn (2026-12-27) — nguồn cấu hình duy nhất
+
+> Thay phần luật thu hồi theo nguồn viết cứng trong code, SLA tự thu hồi và cấu hình riêng cho HCM. Bảng `source_flows`, màn **Thiết lập → Sơ đồ luồng theo nguồn** (quyền `rule.manage`; đổi vai trò được nhập cần thêm `role.manage`).
+
+Mỗi nguồn một dòng, sửa theo khâu: **Ai nhập → Chia cho ai → Gọi điện → Đặt lịch → Check-in**, kèm dải **Thu hồi**.
+
+- **Cách chia**: `ups` (tự chia theo UPS list) / `manager` (quản lý chia tay) / `self` (người nhập giữ).
+- **Thu hồi** bật/tắt từng nguồn, 4 mốc, bỏ trống mốc nào thì không xét mốc đó: nhận khách chưa gọi; nhận khách chưa điền Phân loại, Kết quả; gọi rồi chưa đặt lịch; đặt lịch rồi để đó.
+- **Không bao giờ thu hồi**: khách đang có lịch chờ duyệt, đã xác nhận hoặc hẹn lại (trừ mốc "đặt lịch rồi để đó"), khách được tick miễn, nguồn đang tắt.
+- **Thu hồi tay** (quyền `lead.recall`) và **Chia về kho**: người bấm chọn kho đích trong địa điểm của mình (VD DM HCM: 207 hoặc 137). Tự động thu hồi thì về kho cơ sở đang gắn với khách.
+- Lệnh duy nhất `leads:recall` (`--fast` mỗi phút cho mốc chưa gọi, bản đầy đủ mỗi 10 phút, `--dry-run` chỉ liệt kê). Hạn riêng `leads.recall_at` đặt lúc chia tay vẫn dùng.
+
+| Nguồn | Cách chia | Chưa gọi | Chưa điền | Gọi rồi | Đặt lịch rồi |
+|---|---|---|---|---|---|
+| MKT | ups | 10 phút | 3 ngày | 3 ngày | 30 ngày |
+| MKT_BR, BA | self | 1 ngày | 3 ngày | – | – |
+| BDM | manager | 1 ngày | 3 ngày | – | – |
+| BOD, WI | manager | tắt thu hồi | | | |
+| SA, HL | self | tắt thu hồi | | | |
+
+(Giá trị nạp ban đầu; sau đó theo màn hình.)
+
 ## 7. Tổ chức & phân quyền
 
 Mô hình 2 lớp tách biệt:
@@ -161,7 +183,7 @@ Mô hình 2 lớp tách biệt:
 
 ### 7.6 Trang Quy tắc vận hành (mới, 2026-07-15)
 
-Màn dành cho **Admin hệ thống** (permission `ops.manage`), quản lý toàn bộ quy tắc phân bổ + thu hồi lead. Gồm:
+Màn dành cho **Admin hệ thống** (permission `ops.manage`), quản lý hạn thu hồi đặt lúc chia tay và escalate theo cấp. Luật thu hồi theo nguồn nằm ở Sơ đồ luồng (6.4). Gồm:
 
 - **Bảng phân bổ**: hiển thị ai đang có `lead.distribute_team`, `lead.distribute_ctv`, `lead.approve_source`, `lead.recall` — kèm scope. Đây là dashboard giám sát.
 - **Cấu hình thời gian recall & escalate** theo cấp:
@@ -205,7 +227,7 @@ Màn dành cho **Admin hệ thống** (permission `ops.manage`), quản lý toà
 | 6 | Bán hàng | *(chưa build)* | – |
 | 7 | Sử dụng dịch vụ | *(chưa build)* | – |
 
-**Mapping `source_group` → `start_phase`** (phase cao nhất được chốt tại lúc tạo lead):
+**Mapping `source_group` → `start_phase`** (phase cao nhất được chốt tại lúc tạo lead). Từ 2026-12-27 đọc từ `source_flows`, sửa ở Sơ đồ luồng theo nguồn (6.4); bảng dưới là giá trị ban đầu:
 
 | Source | start_phase | Ghi chú |
 |--------|-------------|---------|
@@ -285,7 +307,7 @@ Song song với `booking_status` (đã đặt lịch chưa), mỗi lead có 2 tr
 ## 9. Báo cáo & Dashboard
 
 ### Bộ báo cáo
-1. **Dashboard tổng quan** (theo Figma): lead hôm nay, funnel tháng hiện tại, top sale, lead chưa chăm/quá SLA.
+1. **Dashboard tổng quan** (theo Figma): số liệu hôm nay, bảng toàn bộ khách của người xem (Tất cả / Tele / Tiếp đón), funnel tháng hiện tại, top sale, lead chưa chăm/quá SLA.
 2. **Funnel theo kỳ**: Total → Lead → Follow → Nét → Booking → Show → Close + tỉ lệ chuyển đổi từng bước; cắt theo tháng/tuần/khoảng tùy chọn.
 3. **Hiệu quả marketing**: theo camp / nguồn quảng cáo / PAGE — lead về, tỉ lệ close.
 4. **Hiệu suất sale/team**: số nhận, tỉ lệ close, doanh thu, xếp hạng.

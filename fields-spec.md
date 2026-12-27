@@ -270,10 +270,9 @@ _Thread bình luận 2 chiều giữa scrm và sbooking._
 ### RuleCounter (đếm round-robin/weighted)
 * `rule_id`, `target_id`, `period_key`, `delivered_count`
 
-### SlaPolicy
-* `org_unit_id` (null = default)
-* `mode`: `auto` (tự thu hồi theo SLA) / `manual` / `off`
-* `recall_after_hours`, `recall_to` (`team` / `common`)
+### SourceFlow (luồng từng nguồn)
+* `source_group`, `distribute_mode` (`ups` / `manager` / `self`), `first_team`, `one_save`, `need_call`
+* `recall_enabled`, `recall_no_call`, `recall_not_updated`, `recall_after_call`, `recall_after_booking` (phút)
 
 ### LeadCap (giới hạn số lead / ngày)
 * `scope_type`, `scope_id`, `daily_cap`, `active`

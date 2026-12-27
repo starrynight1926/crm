@@ -70,24 +70,12 @@ new class extends Component
         session()->flash('ok', 'Đã lưu cấu hình kết nối Booking + mapping cơ sở.');
     }
 
-    public function syncServices(): void
+    /** Booking tự báo khi sửa danh mục; nút này chỉ để kéo lại khi nghi lệch. */
+    public function syncAll(): void
     {
-        $this->runSyncCommand('sb:sync-services', fn () => SbService::count() . ' dịch vụ');
-    }
-
-    public function syncRooms(): void
-    {
-        $this->runSyncCommand('sb:sync-rooms', fn () => SbRoom::count() . ' phòng');
-    }
-
-    public function syncBacSi(): void
-    {
-        $this->runSyncCommand('sb:sync-bac-si', fn () => SbBacSi::count() . ' bác sĩ');
-    }
-
-    public function syncUsers(): void
-    {
-        $this->runSyncCommand('sb:sync-users', fn () => SbUser::count() . ' users');
+        $exit = Artisan::call('sb:sync-all');
+        $this->syncStatus = $exit === 0 ? 'ok' : 'err';
+        $this->syncResult = $exit === 0 ? 'Đã kéo xong.' : trim(Artisan::output());
     }
 
     /** @var array<int, ?int> scrm.users.id => sbooking_user_id (từ sb_users.sbooking_id). */
@@ -116,52 +104,15 @@ new class extends Component
         session()->flash('ok', 'Đã lưu mapping user scrm ↔ sbooking.');
     }
 
-    private function runSyncCommand(string $signature, \Closure $countSummary): void
+    /** @return list<array{label:string, count:int, last:?string}> */
+    public function syncStats(): array
     {
-        try {
-            $exit = Artisan::call($signature);
-            $output = trim(Artisan::output());
-            if ($exit === 0) {
-                $this->syncStatus = 'ok';
-                $this->syncResult = 'OK · ' . $countSummary() . ' trong DB. ' . $output;
-            } else {
-                $this->syncStatus = 'err';
-                $this->syncResult = 'Fail · ' . $output;
-            }
-        } catch (\Throwable $e) {
-            $this->syncStatus = 'err';
-            $this->syncResult = 'Exception: ' . $e->getMessage();
-        }
-    }
-
-    public function getSbServicesCountProperty(): int
-    {
-        return SbService::count();
-    }
-
-    public function getSbServicesLastSyncProperty(): ?string
-    {
-        $last = SbService::max('synced_at');
-        return $last ? \Carbon\Carbon::parse($last)->diffForHumans() : null;
-    }
-
-    public function getSbRoomsCountProperty(): int { return SbRoom::count(); }
-    public function getSbRoomsLastSyncProperty(): ?string
-    {
-        $last = SbRoom::max('synced_at');
-        return $last ? \Carbon\Carbon::parse($last)->diffForHumans() : null;
-    }
-    public function getSbBacSiCountProperty(): int { return SbBacSi::count(); }
-    public function getSbBacSiLastSyncProperty(): ?string
-    {
-        $last = SbBacSi::max('synced_at');
-        return $last ? \Carbon\Carbon::parse($last)->diffForHumans() : null;
-    }
-    public function getSbUsersCountProperty(): int { return SbUser::count(); }
-    public function getSbUsersLastSyncProperty(): ?string
-    {
-        $last = SbUser::max('synced_at');
-        return $last ? \Carbon\Carbon::parse($last)->diffForHumans() : null;
+        return collect(['Dịch vụ' => SbService::class, 'Phòng' => SbRoom::class, 'Bác sĩ' => SbBacSi::class, 'Tài khoản' => SbUser::class])
+            ->map(fn ($model, $label) => [
+                'label' => $label,
+                'count' => $model::count(),
+                'last' => ($last = $model::max('synced_at')) ? \Carbon\Carbon::parse($last)->diffForHumans() : null,
+            ])->values()->all();
     }
 
     public function exportConnection()
@@ -274,20 +225,20 @@ new class extends Component
             <h2 class="text-sm font-bold text-gold-700 mb-1">Mapping cơ sở SCRM ↔ Booking</h2>
             <p class="text-xs text-ink/50 mb-3">Slug URL cho luồng cũ (chưa dùng nữa nhưng giữ backward compat). <strong>ID cơ sở sbooking</strong> dùng cho luồng mới: form Booking ở lead-form → auto tạo booking bên sbooking. Bỏ trống = chưa map, chỉ ghi log local (có nút "🔄 Thử lại" retry).</p>
             <div class="space-y-2">
-                <div class="grid grid-cols-[1fr_auto_auto] items-center gap-3 text-xs font-semibold text-ink/50">
+                <div class="hidden sm:grid grid-cols-[1fr_auto_auto] items-center gap-3 text-xs font-semibold text-ink/50">
                     <div>Cơ sở SCRM</div>
-                    <div class="w-40 text-center">Slug (cũ)</div>
-                    <div class="w-32 text-center">Sbooking co_so_id</div>
+                    <div class="w-24 sm:w-40 text-center">Slug (cũ)</div>
+                    <div class="w-20 sm:w-32 text-center">Sbooking co_so_id</div>
                 </div>
                 @foreach (\App\Models\Facility::roots()->orderBy('name')->get() as $_fac)
-                    <div class="grid grid-cols-[1fr_auto_auto] items-center gap-3">
-                        <label class="text-sm">{{ $_fac->name }}</label>
+                    <div class="grid grid-cols-2 sm:grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-1.5 pt-2 sm:pt-0">
+                        <label class="col-span-2 sm:col-span-1 text-sm">{{ $_fac->name }}</label>
                         <input type="text" wire:model="facilitySlugs.{{ $_fac->id }}"
-                               placeholder="59ntn"
-                               class="w-40 border border-gold-200 rounded-md px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-gold-500">
+                               placeholder="59ntn" aria-label="Slug (cũ)" title="Slug (cũ)"
+                               class="w-full sm:w-40 border border-gold-200 rounded-md px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-gold-500">
                         <input type="number" min="1" wire:model="facilitySbCoSoIds.{{ $_fac->id }}"
-                               placeholder="1"
-                               class="w-32 border border-gold-200 rounded-md px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-gold-500">
+                               placeholder="1" aria-label="ID cơ sở bên Booking" title="ID cơ sở bên Booking"
+                               class="w-full sm:w-32 border border-gold-200 rounded-md px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-gold-500">
                     </div>
                     @error('facilitySlugs.' . $_fac->id)<p class="text-xs text-red-600 mt-0.5">{{ $message }}</p>@enderror
                     @error('facilitySbCoSoIds.' . $_fac->id)<p class="text-xs text-red-600 mt-0.5">{{ $message }}</p>@enderror
@@ -295,7 +246,7 @@ new class extends Component
             </div>
         </div>
 
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
             <button wire:click="save" class="bg-gold-600 hover:bg-gold-700 text-white font-semibold text-sm px-5 py-2 rounded-md">Lưu</button>
             <button wire:click="testConnection" type="button" class="border border-gold-300 text-ink/70 hover:bg-gold-50 font-semibold text-sm px-5 py-2 rounded-md">Test kết nối</button>
             @if ($testResult)
@@ -329,99 +280,35 @@ new class extends Component
         </div>
 
         <div class="border-t border-gold-100 pt-5">
-            <h2 class="text-sm font-bold text-gold-700 mb-1">Đồng bộ dữ liệu từ Booking (Phase C1)</h2>
-            <p class="text-xs text-ink/50 mb-3">Kéo danh mục dịch vụ, cơ sở, bác sĩ từ lara-sbooking về Data Source để dùng cho phase Booking. Sync 1 chiều, an toàn chạy lại nhiều lần (idempotent).</p>
-
-            <div class="grid grid-cols-[1fr_auto] items-center gap-3 mb-3">
-                <div>
-                    <div class="text-sm font-semibold">Dịch vụ (dich_vu)</div>
-                    <div class="text-xs text-ink/50">
-                        Hiện có <strong>{{ $this->sbServicesCount }}</strong> dịch vụ trong Data Source.
-                        @if ($this->sbServicesLastSync)
-                            · Sync lần cuối {{ $this->sbServicesLastSync }}
-                        @else
-                            · Chưa từng sync.
-                        @endif
-                    </div>
+            <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+                <div class="max-w-xl">
+                    <h2 class="text-sm font-bold text-gold-700 mb-1">Danh mục lấy từ Booking</h2>
+                    <p class="text-sm text-ink/60">Sửa dịch vụ, phòng, bác sĩ bên Booking là Data tự cập nhật. Chỉ bấm nút này khi thấy hai bên lệch nhau.</p>
                 </div>
-                <button wire:click="syncServices" type="button"
-                        wire:loading.attr="disabled" wire:target="syncServices"
-                        class="border border-gold-300 text-ink/70 hover:bg-gold-50 font-semibold text-sm px-4 py-2 rounded-md">
-                    <span wire:loading.remove wire:target="syncServices">🔄 Đồng bộ dịch vụ</span>
-                    <span wire:loading wire:target="syncServices">Đang đồng bộ…</span>
+                <button wire:click="syncAll" type="button" wire:loading.attr="disabled" wire:target="syncAll"
+                        class="border border-gold-300 text-gold-800 hover:bg-gold-50 font-semibold text-sm px-4 py-2 rounded-md">
+                    <span wire:loading.remove wire:target="syncAll">Kéo lại ngay</span>
+                    <span wire:loading wire:target="syncAll">Đang kéo…</span>
                 </button>
             </div>
-
-            {{-- Phase C1.d 2026-08-02: sync Phòng --}}
-            <div class="grid grid-cols-[1fr_auto] items-center gap-3 mb-3">
-                <div>
-                    <div class="text-sm font-semibold">Phòng (phong)</div>
-                    <div class="text-xs text-ink/50">
-                        Hiện có <strong>{{ $this->sbRoomsCount }}</strong> phòng trong Data Source.
-                        @if ($this->sbRoomsLastSync)
-                            · Sync lần cuối {{ $this->sbRoomsLastSync }}
-                        @else
-                            · Chưa từng sync.
-                        @endif
-                        <span class="block text-[11px] text-ink/40 mt-0.5">Yêu cầu: đã map "Sbooking co_so_id" cho các Cơ sở ở trên.</span>
+            <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                @foreach ($this->syncStats() as $s)
+                    <div class="border border-gold-100 rounded-lg px-3 py-2">
+                        <dt class="text-xs text-ink/60">{{ $s['label'] }}</dt>
+                        <dd class="text-lg font-bold">{{ $s['count'] }}</dd>
+                        <dd class="text-xs text-ink/60">{{ $s['last'] ? 'Cập nhật ' . $s['last'] : 'Chưa có dữ liệu' }}</dd>
                     </div>
-                </div>
-                <button wire:click="syncRooms" type="button"
-                        wire:loading.attr="disabled" wire:target="syncRooms"
-                        class="border border-gold-300 text-ink/70 hover:bg-gold-50 font-semibold text-sm px-4 py-2 rounded-md">
-                    <span wire:loading.remove wire:target="syncRooms">🔄 Đồng bộ phòng</span>
-                    <span wire:loading wire:target="syncRooms">Đang đồng bộ…</span>
-                </button>
-            </div>
-
-            {{-- Phase C1.d 2026-08-02: sync Bác sĩ --}}
-            <div class="grid grid-cols-[1fr_auto] items-center gap-3 mb-3">
-                <div>
-                    <div class="text-sm font-semibold">Bác sĩ (bac_si)</div>
-                    <div class="text-xs text-ink/50">
-                        Hiện có <strong>{{ $this->sbBacSiCount }}</strong> bác sĩ trong Data Source.
-                        @if ($this->sbBacSiLastSync)
-                            · Sync lần cuối {{ $this->sbBacSiLastSync }}
-                        @else
-                            · Chưa từng sync.
-                        @endif
-                    </div>
-                </div>
-                <button wire:click="syncBacSi" type="button"
-                        wire:loading.attr="disabled" wire:target="syncBacSi"
-                        class="border border-gold-300 text-ink/70 hover:bg-gold-50 font-semibold text-sm px-4 py-2 rounded-md">
-                    <span wire:loading.remove wire:target="syncBacSi">🔄 Đồng bộ bác sĩ</span>
-                    <span wire:loading wire:target="syncBacSi">Đang đồng bộ…</span>
-                </button>
-            </div>
-
-            {{-- Phase C1.e 2026-08-02: sync Users --}}
-            <div class="grid grid-cols-[1fr_auto] items-center gap-3 mb-3">
-                <div>
-                    <div class="text-sm font-semibold">Users (nhân viên sbooking)</div>
-                    <div class="text-xs text-ink/50">
-                        Hiện có <strong>{{ $this->sbUsersCount }}</strong> user sbooking mirror trong Data Source.
-                        @if ($this->sbUsersLastSync)
-                            · Sync lần cuối {{ $this->sbUsersLastSync }}
-                        @else
-                            · Chưa từng sync.
-                        @endif
-                        <span class="block text-[11px] text-ink/40 mt-0.5">Cần sync trước khi map user bên dưới.</span>
-                    </div>
-                </div>
-                <button wire:click="syncUsers" type="button"
-                        wire:loading.attr="disabled" wire:target="syncUsers"
-                        class="border border-gold-300 text-ink/70 hover:bg-gold-50 font-semibold text-sm px-4 py-2 rounded-md">
-                    <span wire:loading.remove wire:target="syncUsers">🔄 Đồng bộ users</span>
-                    <span wire:loading wire:target="syncUsers">Đang đồng bộ…</span>
-                </button>
-            </div>
+                @endforeach
+            </dl>
+            @if ($syncResult)
+                <p class="mt-3 text-sm px-3 py-2 rounded {{ $syncStatus === 'ok' ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800' }}">{{ $syncResult }}</p>
+            @endif
         </div>
 
         {{-- Phase C1.e 2026-08-02: mapping user scrm ↔ sbooking --}}
         <div class="border-t border-gold-100 pt-5">
-            <h2 class="text-sm font-bold text-gold-700 mb-1">Map user SCRM ↔ Sbooking</h2>
-            <p class="text-xs text-ink/50 mb-3">Khi user scrm được chọn làm CV#1 cho 1 booking, hệ thống push CV#1 → sbooking.sale_id qua mapping này. Chưa map → sale_id gửi null, Admin sbooking gán tay.</p>
+            <h2 class="text-sm font-bold text-gold-700 mb-1">Nối tài khoản Data với Booking</h2>
+            <p class="text-sm text-ink/60 mb-3">Người thêm bằng form Nhân viên được nối sẵn. Bảng này để sửa những người cũ chưa nối. Khi user scrm được chọn làm CV#1 cho 1 booking, hệ thống push CV#1 → sbooking.sale_id qua mapping này. Chưa map → sale_id gửi null, Admin sbooking gán tay.</p>
             @php $sbUsersForPick = SbUser::orderBy('ten')->get(); @endphp
             <div class="border border-gold-100 rounded-lg divide-y divide-gold-100 max-h-96 overflow-y-auto">
                 <div class="grid grid-cols-[1fr_1.2fr] gap-3 px-3 py-2 text-xs font-semibold text-ink/50 bg-gold-50/60 sticky top-0">
@@ -450,12 +337,6 @@ new class extends Component
                     class="mt-3 bg-gold-600 hover:bg-gold-700 text-white font-semibold text-sm px-5 py-2 rounded-md">
                 Lưu mapping user
             </button>
-
-            @if ($syncResult)
-                <div class="text-xs p-2 rounded {{ $syncStatus === 'ok' ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800' }}">{{ $syncResult }}</div>
-            @endif
-
-            <p class="text-xs text-ink/40 mt-3">CLI: <code>php artisan sb:sync-services</code> (thêm <code>--dry-run</code> để xem không ghi DB).</p>
         </div>
     </div>
 </div>

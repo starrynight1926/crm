@@ -23,36 +23,11 @@ class extends Component {
     /** @var string[] Danh sách điều kiện recall bổ sung: no_activity / no_booking / no_progress */
     public array $editRecallConditions = [];
 
-    // Cấu hình job "recall idle booking" (miền Nam ban đầu, mở rộng branch được).
-    public bool $idleRecallEnabled = true;
-    public int $idleRecallDays = 1;
-    public string $idleRecallBranch = 'branch-hcm';
-
-    public function mountJobSettings(): void
-    {
-        $this->idleRecallEnabled = \App\Models\AppSetting::get('idle_booking_recall_enabled', '1') === '1';
-        $this->idleRecallDays = (int) \App\Models\AppSetting::get('idle_booking_recall_days', '1');
-        $this->idleRecallBranch = \App\Models\AppSetting::get('idle_booking_recall_branch', 'branch-hcm');
-    }
-
-    public function saveIdleRecall(): void
-    {
-        $this->validate([
-            'idleRecallDays' => 'required|integer|min:1|max:60',
-            'idleRecallBranch' => 'required|string|max:60',
-        ]);
-        \App\Models\AppSetting::set('idle_booking_recall_enabled', $this->idleRecallEnabled ? '1' : '0');
-        \App\Models\AppSetting::set('idle_booking_recall_days', (string) $this->idleRecallDays);
-        \App\Models\AppSetting::set('idle_booking_recall_branch', $this->idleRecallBranch);
-        session()->flash('status', 'Đã lưu cấu hình recall idle booking. Job cron chạy hằng ngày 02:30 sẽ dùng giá trị mới.');
-    }
-
     public function switchTab(string $t): void
     {
-        abort_unless(in_array($t, ['roles', 'policies', 'overdue', 'jobs']), 422);
+        abort_unless(in_array($t, ['roles', 'policies', 'overdue']), 422);
         $this->tab = $t;
         $this->editOrgId = null;
-        if ($t === 'jobs') $this->mountJobSettings();
     }
 
     public function editPolicy(int $orgId): void
@@ -149,7 +124,7 @@ class extends Component {
     }
 }; ?>
 
-<div class="max-w-6xl mx-auto px-6 py-8">
+<div>
     <div class="mb-6">
         <h1 class="text-3xl font-bold mb-1">Quy tắc vận hành</h1>
         <p class="text-sm text-ink/60">Giám sát phân bổ, cấu hình thời gian thu hồi lead / escalate, danh sách overdue.</p>
@@ -159,8 +134,8 @@ class extends Component {
         <div class="mb-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-md px-4 py-2 text-sm">{{ session('status') }}</div>
     @endif
 
-    <div class="border-b border-gold-200 mb-5 flex gap-1 text-sm font-semibold uppercase tracking-wide">
-        @foreach (['roles' => 'Phân bổ', 'policies' => 'Thời gian thu hồi/escalate', 'overdue' => 'Overdue booking', 'jobs' => 'Job cron'] as $key => $label)
+    <div class="border-b border-gold-200 mb-5 flex gap-1 text-sm font-semibold uppercase tracking-wide m-tabs">
+        @foreach (['roles' => 'Phân bổ', 'policies' => 'Hạn khi chia tay/escalate', 'overdue' => 'Overdue booking'] as $key => $label)
             <button wire:click="switchTab('{{ $key }}')" class="px-4 py-3 border-b-2 -mb-px {{ $tab === $key ? 'border-gold-600 text-gold-700' : 'border-transparent text-ink/50 hover:text-gold-700' }}">{{ $label }}</button>
         @endforeach
     </div>
@@ -193,7 +168,7 @@ class extends Component {
         </div>
     @elseif ($tab === 'policies')
         <div class="bg-blue-50 border border-blue-200 rounded-md px-4 py-3 mb-4 text-sm text-blue-900">
-            <p class="font-semibold mb-1">Điều kiện kích hoạt "Thu hồi lead":</p>
+            <p class="font-semibold mb-1">Hạn thu hồi áp khi quản lý chia tay khách. Mốc thu hồi chung của từng nguồn chỉnh ở <a href="{{ route('settings.source-flow') }}" class="underline">Sơ đồ luồng theo nguồn</a>.</p>
             <ul class="list-disc list-inside space-y-0.5 text-xs">
                 <li>Sau khoảng thời gian <strong>X ngày</strong> (do trưởng bộ phận quy định ở cột "Thu hồi (ngày)" bên dưới) mà lead <strong>không đáp ứng yêu cầu</strong> → hệ thống <strong>tự thu hồi về kho team</strong> vào <strong>00:30 sáng</strong> hôm sau, để CM hoặc người có quyền phân bổ (<code>lead.distribute</code>) chia lại cho sale khác.</li>
                 <li><strong>Điều kiện bổ sung</strong> (tick khi Sửa): chỉ thu hồi nếu THỎA HẾT các điều kiện đã tick:
@@ -205,6 +180,7 @@ class extends Component {
                 </li>
                 <li>Không tick điều kiện nào → chỉ dùng deadline. Có tick → deadline hết vẫn có thể bỏ qua nếu sale đang cày.</li>
                 <li>CM tick <strong>"Chia vĩnh viễn"</strong> ở form chia → hoàn toàn miễn thu hồi.</li>
+                <li>Nguồn đang tắt thu hồi, hoặc khách có lịch chờ duyệt / hẹn lại → không thu hồi dù hết hạn.</li>
                 <li>Team con không cấu hình → thừa hưởng từ ancestor gần nhất (ancestor cấp cao có cấu hình sẽ thắng).</li>
             </ul>
         </div>
@@ -311,39 +287,6 @@ class extends Component {
                     @endforelse
                 </tbody>
             </table>
-        </div>
-    @endif
-
-    @if ($tab === 'jobs')
-        <div class="bg-white border border-gold-200 rounded-xl shadow-card p-6 max-w-3xl">
-            <h2 class="font-bold text-gold-700 mb-1">Recall idle booking (miền Nam)</h2>
-            <p class="text-xs text-ink/50 mb-4">
-                Lead ở phase Booking được chia cho nhân viên booking. Sau N ngày mà <strong>không update</strong> +
-                <strong>không có lịch đặt</strong> → tự thu hồi về kho team booking để CM chia lại. Job chạy hằng ngày lúc 02:30.
-            </p>
-            <div class="space-y-4">
-                <label class="flex items-center gap-2 text-sm cursor-pointer">
-                    <input type="checkbox" wire:model="idleRecallEnabled" class="rounded border-gold-300 text-gold-600 w-4 h-4">
-                    <span class="font-semibold">Bật job này</span>
-                </label>
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-sm font-medium mb-1.5">Số ngày idle tối đa</label>
-                        <input type="number" min="1" max="60" wire:model="idleRecallDays"
-                               class="w-full border border-gold-200 rounded-md px-3 py-2 text-sm">
-                        <p class="text-xs text-ink/50 mt-1">Sau bấy nhiêu ngày không action → recall.</p>
-                    </div>
-                    <div>
-                        <label class="block text-sm font-medium mb-1.5">Branch áp dụng</label>
-                        <select wire:model="idleRecallBranch" class="w-full border border-gold-200 rounded-md px-3 py-2 text-sm">
-                            @foreach (\App\Models\OrgUnit::where('parent_id', \App\Models\OrgUnit::where('code','company')->value('id'))->orderBy('name')->get() as $_b)
-                                <option value="{{ $_b->code }}">{{ $_b->name }} ({{ $_b->code }})</option>
-                            @endforeach
-                        </select>
-                    </div>
-                </div>
-                <button wire:click="saveIdleRecall" class="bg-gold-600 hover:bg-gold-700 text-white font-semibold text-sm px-5 py-2.5 rounded-md">Lưu cấu hình</button>
-            </div>
         </div>
     @endif
 </div>

@@ -36,7 +36,7 @@ class ConfigBackupService
         'distribution_rules',
         'rule_targets',
         'lead_caps',
-        'sla_policies',
+        'source_flows',
         'recall_policies',
         'user_lead_settings',
         // Dịch vụ

@@ -1,7 +1,7 @@
 {{-- Node cây tổ chức, render đệ quy. Cần: $node, $memberCounts (từ ⚡org-chart) --}}
-<div class="{{ $node->depth > 0 ? 'ml-8 border-l-2 border-gold-100 pl-4' : '' }}">
-    <div class="bg-white border {{ $node->active ? 'border-gold-200' : 'border-gold-100 opacity-60' }} rounded-lg px-4 py-3 flex items-center gap-3 shadow-card max-w-3xl">
-        <span class="w-9 h-9 rounded-lg bg-gold-50 border border-gold-100 text-gold-600 flex items-center justify-center shrink-0">
+<div class="{{ $node->depth > 0 ? 'ml-2 pl-2 md:ml-8 md:pl-4 border-l-2 border-gold-100' : '' }}">
+    <div class="bg-white border {{ $node->active ? 'border-gold-200' : 'border-gold-100 opacity-60' }} rounded-lg px-3 md:px-4 py-3 flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-1 shadow-card max-w-3xl">
+        <span class="hidden md:flex w-9 h-9 rounded-lg bg-gold-50 border border-gold-100 text-gold-600 items-center justify-center shrink-0">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 21h16.5M4.5 3h15M5.25 3v18m13.5-18v18M9 6.75h1.5m-1.5 3h1.5m-1.5 3h1.5m3-6H15m-1.5 3H15m-1.5 3H15M9 21v-3.375c0-.621.504-1.125 1.125-1.125h3.75c.621 0 1.125.504 1.125 1.125V21"/>
             </svg>
@@ -13,8 +13,8 @@
             <button wire:click="saveEdit" class="text-sm font-semibold text-gold-700">Lưu</button>
             <button wire:click="cancelEdit" class="text-sm text-ink/50">Hủy</button>
         @else
-            <div class="flex-1 min-w-0">
-                <div class="font-semibold truncate">
+            <div class="basis-full md:basis-0 grow min-w-0">
+                <div class="font-semibold md:truncate">
                     {{ $node->name }}
                     @unless ($node->active)
                         <span class="text-[10px] font-semibold uppercase tracking-wider bg-gray-100 text-gray-500 px-2 py-0.5 rounded ml-1">Ngưng hoạt động</span>
@@ -31,7 +31,7 @@
                     </div>
                 @endif
             </div>
-            <div class="flex items-center gap-1 shrink-0">
+            <div class="flex items-center gap-2 md:gap-1 shrink-0 -ml-1.5 md:ml-0">
                 <button wire:click="startAdd({{ $node->id }})" class="p-1.5 rounded text-gold-600 hover:bg-gold-50" title="Thêm đơn vị con">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
                 </button>
@@ -52,7 +52,7 @@
     </div>
 
     @if ($managingUnitId === $node->id)
-        <div class="ml-8 mt-2 bg-white border border-blue-300 rounded-lg p-4 max-w-2xl">
+        <div class="md:ml-8 mt-2 bg-white border border-blue-300 rounded-lg p-4 max-w-2xl">
             <div class="flex items-center justify-between mb-3">
                 <div class="text-sm font-semibold text-blue-800">Người quản lý — {{ $node->name }}</div>
                 <div class="flex items-center gap-2">

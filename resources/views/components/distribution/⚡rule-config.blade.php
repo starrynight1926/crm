@@ -2,7 +2,6 @@
 
 use App\Models\DistributionRule;
 use App\Models\OrgUnit;
-use App\Models\SlaPolicy;
 use App\Models\User;
 use Livewire\Component;
 
@@ -38,23 +37,6 @@ new class extends Component
 
     /** @var array<int, array{type: string, id: string, weight: string}> */
     public array $targets = [];
-
-    // ----- SLA -----
-    public string $slaMode = 'off';
-
-    public int $slaHours = 24;
-
-    public string $slaRecallTo = 'team';
-
-    public function mount(): void
-    {
-        $default = SlaPolicy::whereNull('org_unit_id')->first();
-        if ($default) {
-            $this->slaMode = $default->mode;
-            $this->slaHours = $default->recall_after_hours;
-            $this->slaRecallTo = $default->recall_to;
-        }
-    }
 
     public function openCreate(string $level): void
     {
@@ -182,22 +164,6 @@ new class extends Component
         DistributionRule::findOrFail($id)->delete();
     }
 
-    public function saveSla(): void
-    {
-        $this->validate([
-            'slaMode' => 'required|in:auto,manual,off',
-            'slaHours' => 'required|integer|min:1|max:720',
-            'slaRecallTo' => 'required|in:common,team',
-        ]);
-
-        SlaPolicy::updateOrCreate(
-            ['org_unit_id' => null],
-            ['mode' => $this->slaMode, 'recall_after_hours' => $this->slaHours, 'recall_to' => $this->slaRecallTo]
-        );
-
-        session()->flash('sla_status', 'Đã lưu chính sách thu hồi.');
-    }
-
     // 2026-08-03: cascade reset khi đổi cấp cha.
     public function updatedPoolBranchId(): void   { $this->poolFacilityId = ''; $this->poolDepartmentId = ''; }
     public function updatedPoolFacilityId(): void { $this->poolDepartmentId = ''; }
@@ -291,38 +257,9 @@ new class extends Component
         </div>
     @endforeach
 
-    {{-- SLA policy mặc định --}}
-    <div class="bg-white border border-gold-200 rounded-xl shadow-card p-6 max-w-2xl">
-        <h2 class="text-lg font-bold mb-1">Thu hồi lead theo SLA (mặc định toàn công ty)</h2>
-        <p class="text-sm text-ink/50 mb-4">Quá X giờ nhận số mà không chăm sóc → thu hồi và chia lại tự động.</p>
-        @if (session('sla_status'))
-            <p class="mb-3 text-sm text-green-700">{{ session('sla_status') }}</p>
-        @endif
-        <div class="flex flex-wrap items-end gap-4">
-            <div>
-                <label class="block text-xs font-semibold uppercase tracking-widest text-ink/60 mb-1.5">Chế độ</label>
-                <select wire:model.live="slaMode" class="border border-gold-200 rounded-md px-3 py-2 text-sm bg-white focus:outline-none focus:border-gold-500">
-                    <option value="auto">Tự động theo SLA</option>
-                    <option value="manual">Thủ công (quản lý tự rút)</option>
-                    <option value="off">Tắt (đã chia là cố định)</option>
-                </select>
-            </div>
-            @if ($slaMode === 'auto')
-                <div>
-                    <label class="block text-xs font-semibold uppercase tracking-widest text-ink/60 mb-1.5">Quá (giờ)</label>
-                    <input type="number" wire:model="slaHours" min="1" class="border border-gold-200 rounded-md px-3 py-2 text-sm w-24 focus:outline-none focus:border-gold-500">
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold uppercase tracking-widest text-ink/60 mb-1.5">Thu hồi về</label>
-                    <select wire:model="slaRecallTo" class="border border-gold-200 rounded-md px-3 py-2 text-sm bg-white focus:outline-none focus:border-gold-500">
-                        <option value="team">Kho team</option>
-                        <option value="common">Kho chung</option>
-                    </select>
-                </div>
-            @endif
-            <button wire:click="saveSla" class="bg-gold-600 hover:bg-gold-700 text-white font-semibold text-sm px-5 py-2 rounded-md">Lưu chính sách</button>
-        </div>
-    </div>
+    <p class="text-sm text-ink/60">
+        Thời gian thu hồi khách chỉnh ở <a href="{{ route('settings.source-flow') }}" class="font-semibold text-gold-700 hover:underline">Sơ đồ luồng theo nguồn</a>.
+    </p>
 
     {{-- Modal rule --}}
     @if ($showModal)

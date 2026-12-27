@@ -749,6 +749,14 @@ new class extends Component
         $this->resetErrorBag(['reschedDate', 'reschedTime', 'reschedReason']);
     }
 
+    /** Cảnh báo giờ hẹn nằm ngoài giờ làm của bác sĩ; chỉ nhắc, vẫn cho lưu. */
+    public function canhBaoGioBacSi(?int $sbBacSiId, string $batDau, string $ketThuc = ''): ?string
+    {
+        return $sbBacSiId
+            ? \App\Models\SbBacSi::firstWhere('sbooking_id', $sbBacSiId)?->canhBaoNgoaiGio($batDau, $ketThuc)
+            : null;
+    }
+
     public function cancelReschedule(): void
     {
         $this->reschedBlId = null;
@@ -2082,7 +2090,7 @@ new class extends Component
         $mktAutoAssigned = false;
         // 2026-08-15 revert: WI KHÔNG qua UPS auto (khách tự tới, chỉ nhập liệu + check-in,
         // không gọi điện, không chia). WI đi thẳng pool_common để Admin cơ sở check-in sau.
-        if (! $this->lead?->exists && in_array($this->sourceGroup, [Lead::SOURCE_MKT], true) && ! $this->personId) {
+        if (! $this->lead?->exists && Lead::isUpsBasedSource($this->sourceGroup) && ! $this->personId) {
             $facility = $this->trucPageFacility();
             if (! $facility) {
                 $this->addError('mktMode', $this->isAdminLongevity()
@@ -2272,7 +2280,7 @@ new class extends Component
 
         // 2026-08-26: Nguồn MKT — auto chia theo UPS ngay khi Trực Page up (khớp spec bảng ma trận chia số).
         // Trước đây chỉ ProcessRawLead (import Excel) gọi engine → UI /leads/create không chia → lead treo pool_common.
-        if ($lead->source_group === Lead::SOURCE_MKT && $lead->pool_level === Lead::POOL_COMMON && $lead->owner_id === null) {
+        if (Lead::isUpsBasedSource($lead->source_group) && $lead->pool_level === Lead::POOL_COMMON && $lead->owner_id === null) {
             app(\App\Services\DistributionEngine::class)->distribute($lead);
             $lead->refresh();
         }
@@ -2430,7 +2438,7 @@ new class extends Component
         // Fallback: nguồn "sale nhận trực tiếp" mà user không có perm distribute
         // (VD Sale up WI hoặc BOD/SA/BA chưa auto-set personId) → auto về kho team của user thao tác, chờ CM team chia.
         // Khớp với hint text "Bước tiếp theo: chia về kho team, chờ CM team sale chia."
-        if (in_array($this->sourceGroup, [Lead::SOURCE_WI, Lead::SOURCE_BOD, Lead::SOURCE_SA, Lead::SOURCE_BA, Lead::SOURCE_BDM, Lead::SOURCE_HL], true)
+        if (! Lead::isUpsBasedSource($this->sourceGroup)
             && ! auth()->user()->hasPermission('lead.distribute')) {
             $userTeamOrg = $this->userOrgId(auth()->id());
             if ($userTeamOrg) {
@@ -2670,10 +2678,10 @@ new class extends Component
                 : CustomField::applicableTo($this->targetOrgUnit()),
             'facilities' => $facilities,
             // 2026-08-05: label kho đích cho radio "Chia về kho" (khi trực page up MKT).
-            'mktPoolTargetLabel' => (! $this->lead?->exists && in_array($this->sourceGroup, [Lead::SOURCE_MKT], true))
+            'mktPoolTargetLabel' => (! $this->lead?->exists && Lead::isUpsBasedSource($this->sourceGroup))
                 ? ($this->mktPoolTarget()?->name)
                 : null,
-            'mktFacilityName' => (! $this->lead?->exists && in_array($this->sourceGroup, [Lead::SOURCE_MKT], true))
+            'mktFacilityName' => (! $this->lead?->exists && Lead::isUpsBasedSource($this->sourceGroup))
                 ? ($this->trucPageFacility()?->name)
                 : null,
             // 2026-08-10: admin@longevity — cho phép chọn cơ sở tay vì không map cơ sở qua assignment.
@@ -2683,10 +2691,10 @@ new class extends Component
                     ->orderBy('name')->get(['id', 'name'])
                 : collect(),
             // 2026-08-05: preview sale kế trong MKT List — hiện trong banner "Tự động" để user theo dõi trước khi Lưu.
-            'mktNextSale' => (! $this->lead?->exists && in_array($this->sourceGroup, [Lead::SOURCE_MKT], true) && $this->mktMode === 'auto' && ($__f = $this->trucPageFacility()))
+            'mktNextSale' => (! $this->lead?->exists && Lead::isUpsBasedSource($this->sourceGroup) && $this->mktMode === 'auto' && ($__f = $this->trucPageFacility()))
                 ? $this->previewMktNextSale($__f->id)
                 : null,
-            'mktListToday' => (! $this->lead?->exists && in_array($this->sourceGroup, [Lead::SOURCE_MKT], true) && ($__f2 = $this->trucPageFacility()))
+            'mktListToday' => (! $this->lead?->exists && Lead::isUpsBasedSource($this->sourceGroup) && ($__f2 = $this->trucPageFacility()))
                 ? \App\Models\DailyAttendance::with('user')
                     ->where('facility_pool_unit_id', $__f2->id)
                     ->whereDate('work_date', now()->toDateString())
@@ -2696,7 +2704,7 @@ new class extends Component
             // 2026-08-05: user list cho radio "Thủ công" — filter theo data_scope của user hiện tại (visibleOrgUnitIds).
             //   Chỉ trả về khi user có perm lead.assign_direct. Giới hạn active + status active.
             'manualAssignableUsers' => (auth()->user()->hasPermission('lead.assign_direct')
-                && in_array($this->sourceGroup, [Lead::SOURCE_MKT], true) && ! $this->lead?->exists)
+                && Lead::isUpsBasedSource($this->sourceGroup) && ! $this->lead?->exists)
                 ? \App\Models\User::whereHas('assignments', fn ($q) => $q->whereIn('org_unit_id', auth()->user()->visibleOrgUnitIds() ?: [0]))
                     ->where('status', \App\Models\User::STATUS_ACTIVE)
                     ->orderBy('name')->get()
@@ -2914,7 +2922,7 @@ new class extends Component
     }">
         @php
             $cfPhases = \App\Models\Lead::CF_PHASE_LABELS;
-            $cfStartPhase = $lead?->exists ? $lead->startPhase() : (($sourceGroup && isset(\App\Models\Lead::CF_START_PHASE_BY_SOURCE[$sourceGroup])) ? \App\Models\Lead::CF_START_PHASE_BY_SOURCE[$sourceGroup] : 1);
+            $cfStartPhase = $lead?->exists ? $lead->startPhase() : \App\Models\Lead::startPhaseFor($sourceGroup);
             $cfOpenFrom = $lead?->exists ? $lead->openFrom() : 1;
             $cfClosures = $lead?->exists ? $lead->phaseClosures->keyBy('phase') : collect();
         @endphp
@@ -2972,7 +2980,7 @@ new class extends Component
                         //   - BA (Booking Appointment): Booker up + kiêm Tele.
                         //   - SA (Sale Appointment): Sale up + kiêm Tele + Sale.
                         // 2026-08-18: mở rộng thêm MKT_BR — creator kiêm Tele.
-                        if (! $teleUserId && in_array($lead->source_group, [\App\Models\Lead::SOURCE_BA, \App\Models\Lead::SOURCE_SA, \App\Models\Lead::SOURCE_MKT_BR], true)) {
+                        if (! $teleUserId && \App\Models\Lead::isSelfOwnedSource($lead->source_group)) {
                             $teleUserId = $lead->imported_by ?: $lead->receiver_id;
                         }
                         $teleName = $teleUserId ? \App\Models\User::find($teleUserId)?->name : null;
@@ -2984,7 +2992,7 @@ new class extends Component
                         //     2. phase 4 closed_by
                         //     3. owner nếu lead ở pipeline sale
                         $svUserId = null;
-                        $__selfOwnedSrc = in_array($lead->source_group, [\App\Models\Lead::SOURCE_SA, \App\Models\Lead::SOURCE_BA, \App\Models\Lead::SOURCE_MKT_BR], true);
+                        $__selfOwnedSrc = \App\Models\Lead::isSelfOwnedSource($lead->source_group);
                         if ($__selfOwnedSrc) {
                             $svUserId = $lead->owner_id ?: ($lead->imported_by ?: $lead->receiver_id);
                         } else {
@@ -3082,7 +3090,7 @@ new class extends Component
                             'sbooking_comment' => ['label' => 'Hệ thống Booking · Bình luận / phản ánh', 'border' => 'border-blue-200', 'bg' => 'bg-blue-50', 'text' => 'text-blue-800', 'icon' => '🏥'],
                         ];
                     @endphp
-                    <div class="flex items-center justify-between mb-2">
+                    <div class="flex flex-wrap items-center justify-between gap-x-2 mb-2">
                         <div class="text-sm font-bold text-gold-700 flex items-center gap-1.5">💬 Trao đổi <span class="text-xs font-normal text-ink/40">({{ $__commentTotal }})</span></div>
                         <span class="text-[10px] text-ink/40">Gộp: ghi chú booking + bình luận Hệ thống Booking + trao đổi Hệ thống Data</span>
                     </div>
@@ -3152,7 +3160,7 @@ new class extends Component
         <div class="bg-white border border-gold-200 rounded-xl shadow-card p-5">
             <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
                 <div class="text-sm uppercase tracking-wide text-gold-700 font-bold">Customer Flow — 6 phase</div>
-                <div class="flex items-center gap-3 text-xs text-ink/60 flex-wrap">
+                <div class="hidden md:flex items-center gap-3 text-xs text-ink/60 flex-wrap">
                     <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-3.5 rounded bg-emerald-500"></span>Đã chốt</span>
                     <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-3.5 rounded bg-blue-400"></span>Cần điền thông tin</span>
                     <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-3.5 rounded bg-slate-200 border border-slate-300"></span>Chưa tới</span>
@@ -3195,7 +3203,7 @@ new class extends Component
         </div>
 
         {{-- Tabbar horizontal — chung màu vàng, active gạch chân --}}
-        <div class="flex flex-wrap items-center border-b border-gold-200 bg-white rounded-t-lg">
+        <div class="flex flex-wrap m-tabs items-center border-b border-gold-200 bg-white rounded-t-lg">
             @foreach ($cfPhases as $idx => $label)
                 @php $state = (in_array($idx, [6, 7], true))
     ? 'notbuilt'
@@ -3204,7 +3212,7 @@ new class extends Component
         : (($idx <= $cfStartPhase || $idx == ($lead?->phase ?? 0)) ? 'open' : 'pending')); @endphp
                 <button type="button" wire:click="selectPhaseTab({{ $idx }})"
                         :class="phase === {{ $idx }} ? 'border-b-2 border-gold-700 font-bold' : 'border-b-2 border-transparent font-medium'"
-                        class="px-5 py-3 -mb-px text-base text-gold-700 whitespace-nowrap transition-colors hover:font-bold">
+                        class="px-4 md:px-5 py-3 -mb-px text-sm md:text-base text-gold-700 whitespace-nowrap transition-colors hover:font-bold">
                     {{ $idx }}. {{ $label }}
                     @if ($state === 'done')<span class="text-emerald-500 ml-1">✓</span>@endif
                     @if ($state === 'notbuilt')<span class="text-[11px] text-gold-500 ml-1">(chưa build)</span>@endif
@@ -3309,20 +3317,16 @@ new class extends Component
                             @error('sourceGroup')<p class="text-xs text-red-600 mt-1">{{ $message }}</p>@enderror
                             @php
                                 $nextStep = null;
-                                // 2026-08-14 update per ma trận vai trò:
-                                //   MKT / WI       → UPS auto chia.
-                                //   BDM / BOD      → CM (Chuyên môn) chia tay cho Tư vấn viên (không qua UPS).
-                                //   MKT_BR/SA/BA/HL → self-owned (người nhập = sale luôn).
-                                if (\App\Models\Lead::isSelfOwnedSource($sourceGroup)) {
+                                if ($sourceGroup === '') {
+                                    // chưa chọn nguồn
+                                } elseif (\App\Models\Lead::isSelfOwnedSource($sourceGroup)) {
                                     $nextStep = ! auth()->user()->hasPermission('lead.distribute')
                                         ? 'Lead sẽ tự động chia cho bạn (' . auth()->user()->name . ').'
                                         : 'Chuyển sang tab "2. Chia số" để chỉ định sale phụ trách.';
-                                } elseif ($sourceGroup === \App\Models\Lead::SOURCE_WI) {
-                                    $nextStep = 'Lead vào kho team, chờ CM sale phân công cho nhân viên phụ trách.';
-                                } elseif ($sourceGroup === \App\Models\Lead::SOURCE_MKT) {
+                                } elseif (\App\Models\Lead::isUpsBasedSource($sourceGroup)) {
                                     $nextStep = 'Hệ thống tự động chia Tele sale theo UPS list trong ngày.';
-                                } elseif (\App\Models\Lead::isCmAssignedSource($sourceGroup)) {
-                                    $nextStep = 'Lead vào kho, chờ CM phân công cho Tư vấn viên phụ trách.';
+                                } else {
+                                    $nextStep = 'Lead vào kho, chờ quản lý phân công cho nhân viên phụ trách.';
                                 }
                             @endphp
                             @if ($nextStep)
@@ -3768,6 +3772,13 @@ new class extends Component
                                         @endforeach
                                     </select>
                                 </div>
+                                @php
+                                    $__gio = explode('|', $newBookingTime);
+                                    $__ngoaiGio = $this->canhBaoGioBacSi($newBookingSbBacSiId, $__gio[1] ?? $__gio[0], $__gio[2] ?? '');
+                                @endphp
+                                @if ($__ngoaiGio)
+                                    <div class="text-[11px] text-amber-700 font-semibold">⚠ {{ $__ngoaiGio }} Vẫn lưu được lịch.</div>
+                                @endif
                             </div>
 
                             {{-- Cột 2: Nội dung — Dịch vụ → Số lượng (gộp thay cho "Số liệu trình" + "Dung tích lọ") --}}
@@ -4457,10 +4468,10 @@ new class extends Component
 
                 {{-- 2026-08-05: nguồn MKT — radio Cách chia (hiện cho MỌI user, kể cả trực page không có perm distribute).
                      Option 'manual' chỉ hiện khi user có perm lead.assign_direct (CM sale/CM Tele/DM HCM/Manager/Admin). --}}
-                @if (in_array($sourceGroup, [\App\Models\Lead::SOURCE_MKT], true) && ! $lead?->exists)
+                @if (\App\Models\Lead::isUpsBasedSource($sourceGroup) && ! $lead?->exists)
                     @php $__canAssignDirect = auth()->user()->hasPermission('lead.assign_direct'); @endphp
                     <div class="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-md">
-                        <label class="block text-sm font-bold text-amber-900 mb-2">🎯 Cách chia lead (nguồn Marketing) <span class="text-red-500">*</span></label>
+                        <label class="block text-sm font-bold text-amber-900 mb-2">🎯 Cách chia lead (nguồn {{ \App\Models\Lead::SOURCE_GROUPS[$sourceGroup] }}) <span class="text-red-500">*</span></label>
                         <div class="grid grid-cols-1 sm:grid-cols-{{ $__canAssignDirect ? '3' : '2' }} gap-2">
                             <label class="flex items-start gap-2 border rounded-md px-3 py-2.5 text-sm cursor-pointer bg-white hover:bg-amber-50 {{ $mktMode === 'auto' ? 'border-amber-500 ring-2 ring-amber-300' : 'border-gold-200' }}">
                                 <input type="radio" wire:model.live="mktMode" value="auto" class="mt-0.5">
@@ -4509,7 +4520,7 @@ new class extends Component
 
                 {{-- 2026-08-05: Form Phân phối — hiện cho user có perm chia HOẶC Trực Page up MKT
                      (Trực Page cần xem Check UPS + preview sale khi chọn Tự động, dù không có lead.distribute). --}}
-                @if ($canDistribute || (in_array($sourceGroup, [\App\Models\Lead::SOURCE_MKT], true) && ! $lead?->exists))
+                @if ($canDistribute || (\App\Models\Lead::isUpsBasedSource($sourceGroup) && ! $lead?->exists))
                     <div class="border-t border-gold-200 pt-5">
                         @php $upsBlockedHere = app(\App\Services\Ups\UpsGate::class)->isBlockedFor(auth()->user()); @endphp
                         <div class="flex items-center justify-between flex-wrap gap-2 mb-4">
@@ -4594,7 +4605,7 @@ new class extends Component
                         {{-- 2026-08-05: nguồn MKT create → chỉ hiện cascade+nhân viên khi mode=pool.
                              Auto dùng UPS list, manual dùng dropdown ở card. --}}
                         @php
-                            $__isMktCreate = (in_array($sourceGroup, [\App\Models\Lead::SOURCE_MKT], true) && ! $lead?->exists);
+                            $__isMktCreate = (\App\Models\Lead::isUpsBasedSource($sourceGroup) && ! $lead?->exists);
                             $__hideCascade = $__isMktCreate && $mktMode !== 'pool';
                             $__nextSaleObj = $mktNextSale['sale'] ?? null;
                             $__rotated = $mktNextSale['rotated'] ?? false;
@@ -4754,18 +4765,25 @@ new class extends Component
                             <span>
                                 <span class="font-semibold text-amber-900">Không áp dụng luật thu hồi</span>
                                 <span class="block text-xs text-amber-700 mt-0.5">
-                                    Luật thu hồi mặc định (áp cho lead cá nhân):
-                                    <br>• Sau <b>1 ngày</b> chưa có ghi nhận cuộc gọi → thu hồi về <b>kho cơ sở</b>.
-                                    <br>• Sau <b>3 ngày</b> chưa đủ <b>Phân loại + Kết quả</b> → thu hồi về <b>kho cơ sở</b>.
-                                    <br>Tick ô này để <b>miễn</b> 2 luật trên cho lead đặc biệt (CM giữ tay).
-                                    <br><span class="text-[10px] text-amber-600 italic">Riêng luật MKT — Tele không ghi cuộc gọi trong 10 phút → thu hồi — KHÔNG bị bỏ qua bởi ô này.</span>
+                                    @php $__flow = \App\Models\SourceFlow::for($sourceGroup); @endphp
+                                    @if ($__flow->recall_enabled)
+                                        Khách nguồn này về <b>kho cơ sở</b> khi:
+                                        @foreach (\App\Models\SourceFlow::RECALL_STEPS as $__col => $__label)
+                                            @if ($__flow->$__col)
+                                                <br>• {{ $__label }} quá <b>{{ \App\Models\SourceFlow::minutesLabel($__flow->$__col) }}</b>.
+                                            @endif
+                                        @endforeach
+                                        <br>Tick ô này để <b>miễn</b> cho khách đặc biệt (quản lý giữ tay).
+                                    @else
+                                        Nguồn này đang tắt thu hồi, không cần tick.
+                                    @endif
                                 </span>
                             </span>
                         </label>
                         <p class="text-xs text-ink/50 mt-4 italic">Chọn xong bấm "Lưu thông tin" ở footer — hệ thống lưu lead + chia số ở phase 1 và chuyển sang phase 3 (Booking thăm khám).</p>
                         @endif {{-- close @if ($canDistribute) inner cascade+person section --}}
                     </div>
-                @elseif (! (in_array($sourceGroup, [\App\Models\Lead::SOURCE_MKT], true) && ! $lead?->exists))
+                @elseif (! (\App\Models\Lead::isUpsBasedSource($sourceGroup) && ! $lead?->exists))
                     <div class="border-t border-gold-200 pt-4 text-sm text-ink/60 italic">
                         Bạn không có quyền chia số. Người có quyền (CM cơ sở / CM team / Admin) sẽ chia lead này.
                     </div>
@@ -4783,7 +4801,7 @@ new class extends Component
                         // Tele đang phụ trách:
                         //   - 2026-08-18: SA/BA/MKT_BR — creator = tele luôn (rule tự-tạo tự-làm A→Z).
                         //   - Còn lại: owner khi phase Booking, hoặc closer phase 3 sau khi handoff Sale.
-                        if (in_array($lead->source_group, [\App\Models\Lead::SOURCE_SA, \App\Models\Lead::SOURCE_BA, \App\Models\Lead::SOURCE_MKT_BR], true)) {
+                        if (\App\Models\Lead::isSelfOwnedSource($lead->source_group)) {
                             $_tele = $lead->owner ?? ($lead->imported_by ? \App\Models\User::find($lead->imported_by) : null);
                         } else {
                             $_tele = $lead->pipeline_phase === \App\Models\Lead::PHASE_BOOKING
@@ -5176,9 +5194,12 @@ new class extends Component
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-ink/70 mb-1">Giờ mới</label>
-                        <input type="time" wire:model="reschedTime"
+                        <input type="time" wire:model.live="reschedTime"
                                class="w-full border border-slate-300 rounded px-2 py-1.5 text-sm">
                         @error('reschedTime') <span class="text-[11px] text-red-600">{{ $message }}</span> @enderror
+                        @if ($__ngoaiGio = $this->canhBaoGioBacSi(\App\Models\BookingLog::find($reschedBlId)?->sb_bac_si_id, $reschedTime))
+                            <span class="text-[11px] text-amber-700 font-semibold">⚠ {{ $__ngoaiGio }} Vẫn lưu được lịch.</span>
+                        @endif
                     </div>
                 </div>
                 <div>

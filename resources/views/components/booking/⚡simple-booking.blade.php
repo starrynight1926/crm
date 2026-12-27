@@ -158,7 +158,7 @@ new class extends Component
     }
 
     /**
-     * Preflight phòng + bác sĩ bên sbooking. Trả null nếu cả 2 ok, hoặc reason nếu 1 trong 2 bận.
+     * Preflight phòng + bác sĩ bên sbooking. Trả null nếu cả 2 ok, hoặc reason nếu 1 trong 2 bận / ngoài giờ làm của bác sĩ.
      * Phòng chỉ check khi đủ facility+ngay+gio+dv+phong. Bác sĩ chỉ check khi đủ bac_si+ngay+gio+dv (để tính end time).
      */
     protected function preflightOrReason(array $data): ?string
@@ -195,6 +195,8 @@ new class extends Component
                 'gio_thuc_hien' => $start, 'gio_ket_thuc' => $end,
             ]);
             if (! $pf['ok']) return 'Bác sĩ bận: ' . ($pf['reason'] ?? 'không rõ');
+
+            return SbBacSi::firstWhere('sbooking_id', $bacSiId)?->canhBaoNgoaiGio($start, $end);
         }
 
         return null;
@@ -401,7 +403,7 @@ new class extends Component
     </div>
 
     <div class="flex-1 overflow-auto bg-white">
-        <table class="w-full border-collapse" style="font-size: 12px;">
+        <table data-no-cards class="w-full border-collapse" style="font-size: 12px;">
             <thead class="sticky top-0 z-10">
                 <tr class="bg-[#f1f3f4] text-gray-700">
                     @php

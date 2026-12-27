@@ -3,7 +3,7 @@
 @section('title', 'Lịch sử UPS')
 
 @section('content')
-<div class="max-w-7xl mx-auto">
+<div>
     <div class="flex items-center gap-3 mb-1">
         <svg class="w-7 h-7 text-gold-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5"/></svg>
         <h1 class="text-3xl font-bold">Lịch sử UPS</h1>
@@ -59,12 +59,12 @@
 
     {{-- Import --}}
     <form method="post" action="{{ route('admin.ups-history.import') }}" enctype="multipart/form-data"
-          class="bg-white border border-gold-200 rounded-xl p-4 mb-4 flex items-center gap-3 text-sm">
+          class="bg-white border border-gold-200 rounded-xl p-4 mb-4 flex flex-wrap xl:flex-nowrap items-center gap-3 text-sm">
         @csrf
         <div class="font-semibold text-ink">Import CSV:</div>
         <input type="file" name="file" accept=".csv,.txt" required class="text-xs">
         <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3 py-1.5 rounded">⬆ Upload</button>
-        <span class="text-xs text-ink/50 ml-auto">Cột bắt buộc: <code>work_date</code>, <code>user_id</code>, <code>facility_pool_unit_id</code>. Idempotent theo (user_id, work_date).</span>
+        <span class="text-xs text-ink/50 xl:ml-auto">Cột bắt buộc: <code>work_date</code>, <code>user_id</code>, <code>facility_pool_unit_id</code>. Idempotent theo (user_id, work_date).</span>
     </form>
 
     {{-- Table --}}

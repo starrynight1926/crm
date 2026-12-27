@@ -3480,3 +3480,47 @@ php artisan db:seed --class=RolePermissionSyncSeeder
 **Bài học ghi memory** ([mPDF bỏ qua CSS width](../../.claude/.../memory/feedback_mpdf_width_attribute.md)): mPDF không áp CSS `width` lên `<img>` / `<td>`, phải dùng HTML attribute hoặc `style="width:..mm"` inline. Lần tới sửa view PDF **phải render test + screenshot local** (`storage/app/plcp_test.pdf`) trước khi commit — tránh ping-pong tỉ lệ nhiều round như lần này.
 
 **Chờ user confirm**: FB/Zalo đã scrape lại (Zalo cache 24-48h, FB qua debugger `developers.facebook.com/tools/debug`).
+
+## 2026-12-27 — Phase 6.30: gom Thiết lập, sơ đồ luồng theo nguồn, giao diện chung Data + Booking 🟡 (xong local, chờ user test)
+
+Nhánh `twentyfirst` (CRM) và `twentieth` (sbooking). Chưa lên production.
+
+**Đã làm**
+- **Thiết lập**: 6 nhóm, ô tìm không dấu. `App\Support\SettingsMenu` và `partials/settings-menu.blade.php` giống hệt nhau ở hai repo, sửa một bên phải chép sang bên kia.
+- **Nhân viên**: một form lưu tài khoản Data, cơ sở, UPS list và tài khoản Booking (`BookingAccountSync`).
+- **Dịch vụ, phòng, bác sĩ**: gốc ở Booking. Sửa bên đó thì Booking báo `POST /api/sync/catalog`, Data kéo về bằng `sb:sync-all`.
+- **Sơ đồ luồng** `/settings/source-flow`: bảng `source_flows`, 5 khâu + thu hồi, hiện trước số khách sẽ bị thu theo cài đặt đang chỉnh.
+- **Thu hồi**: `leads:recall` thay 6 lệnh cũ (process-recalls, SLA, MKT, MKT chưa gọi, theo cột, HCM). Lịch chạy nằm trong scheduler, không cần thêm cron.
+- **Giao diện chung**: font, màu, đầu trang; sửa tràn ngang trên điện thoại.
+- **Điện thoại (<768px)**: `partials/mobile-ui.blade.php` (giống hệt ở hai repo) tự đổi bảng từ 4 cột trở lên thành thẻ; bảng dạng lưới thì gắn `data-no-cards`. Hàng tab `.m-tabs` vuốt ngang, bộ lọc `.m-filter` thu gọn. Đã quét các trang chính ở 360, 390, 820px.
+
+**Đổi hành vi so với trước**
+- SA, BOD, WI, HL trước vẫn bị thu dù quy định là không. Nay không thu.
+- Khách có lịch chờ duyệt hoặc hẹn lại không bị thu; tick miễn có tác dụng với mọi mốc.
+- Bỏ luật thu hồi riêng của HCM và SLA tự thu/tự chia lại.
+- Import file: nguồn "người nhập giữ" giao cho người import; nguồn "quản lý chia tay" chỉ chạy theo rule, không tự lấy UPS.
+- MKT được giao lại mà đã có cuộc gọi cũ: hạn 3 ngày (trước là 1 ngày).
+
+**Test**
+- Đặt ngoài giờ làm của bác sĩ: chỉ cảnh báo, vẫn lưu (form khách, Hẹn lại, Đặt lịch nhanh). Giờ làm lấy từ bản đồng bộ `sb_bac_si`, sửa ở Booking. Sau thay đổi này: CRM 213 đạt, 82 hỏng; sbooking 100 đạt, 44 hỏng, số hỏng không đổi.
+- CRM 207 đạt, 82 hỏng (đúng 82 test đã hỏng từ trước ở `721599a`). sbooking 90 đạt, 44 hỏng (hỏng từ trước).
+- So luật cũ và mới trên 2.432 khách giả: cũ thu 694, mới thu 240, không có khách nào chỉ bị thu ở luật mới.
+- Thử trên browser: các trang hai app ở cỡ máy tính và điện thoại, tạo và sửa nhân viên sang cả Booking, sửa và lưu sơ đồ luồng.
+
+**Sửa sau khi user test**
+- Nút Thu hồi báo "về kho địa điểm" dù lead về kho cơ sở: câu báo viết cứng. Nay đọc kho thật qua `Lead::poolLabel()`, áp cho Kho lead, chi tiết khách và thu hồi hàng loạt. 
+- Khách giữ bởi người không thuộc cơ sở nào (VD Quản trị viên) khi thu hồi không được gắn kho, nên mất khỏi mọi tab Kho lead. Nay lấy kho theo phòng ban của khách, không có thì về kho công ty.
+- Thu hồi tay giờ hỏi thu về kho nào (`leads.recall-dialog`, dùng chung cho Kho lead, chi tiết khách, danh sách khách). Chỉ hiện kho đang bật trong địa điểm của người bấm; người có phạm vi cả công ty thấy mọi địa điểm và Kho công ty. Kho hiện tại được chọn sẵn. Chuyển sang địa điểm khác thì phòng ban của khách đổi theo để quản lý bên nhận nhìn thấy.
+- "Chia về kho" (một khách và hàng loạt) cũng chỉ còn kho trong địa điểm của người bấm, chặn cả khi gửi thẳng id kho khác. "Kho công ty" chỉ dành cho người có phạm vi cả công ty. Chung danh sách `PoolUnit::movableTargetsFor()` với hộp thu hồi.
+- Bật kho 137 Nguyễn Chí Thanh (`pool-cs-hcm-2`), trước bị tắt từ dữ liệu khởi tạo. Chưa có ai trong UPS list 137 nên phải tick người trước khi chia tay từ kho này.
+- Khách ở Kho công ty chưa gán cơ sở trước không ai thấy; nay người có phạm vi cả công ty thấy.
+- Ẩn mục "Lead thiếu info" khỏi menu Khách hàng. Trang `/leads/missing-info` và dữ liệu còn nguyên.
+- Bề ngang Data bằng Booking (1650px); bỏ khung hẹp riêng ở các trang danh sách.
+- Kho lead và Danh sách khách hàng: cột nút ghim bên phải, tên dài tự xuống dòng; Kho lead gộp "Nhận lúc" vào "Giờ chia" vì cùng một mốc.
+- Đầu trang không còn tràn ở màn 768 đến 1280; dưới 1024 dùng nút menu.
+- Kho lead có ô tìm (tên, SĐT, mã KH, mã booking); số trên các tab đổi theo từ khóa. Kho lead, Dashboard và Danh sách khách hàng dùng chung `Lead::scopeSearch()`, tìm được bằng vài số cuối của SĐT.
+- Dashboard: bảng "Lead hôm nay" thành bảng toàn bộ khách của người xem, có phân trang, nút Tất cả / Tele / Tiếp đón kèm số lượng. Quản lý thấy theo phạm vi của Danh sách khách hàng, không theo quyền xem báo cáo toàn công ty.
+
+**Khi lên production**
+- Đưa hai app lên cùng lúc, CRM chạy `php artisan migrate`. Migration xóa `sla_policies`, `leads.mkt_recall_at`, `idle_booking_recall_*`: sao lưu DB trước.
+- Chạy `php artisan leads:recall --dry-run` để xem ai sắp bị thu, trước khi scheduler chạy.

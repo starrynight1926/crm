@@ -138,7 +138,7 @@
         </h2>
         <div class="bg-white border border-gold-200 rounded-xl shadow-sm p-5 text-sm text-ink/80 space-y-2">
             <p><strong>Đăng nhập:</strong> vào <em>{{ url('/login') }}</em>. Nhập email công ty + mật khẩu (IT cấp cho bạn).</p>
-            <p><strong>Trang chủ:</strong> Dashboard có 3 ô hôm nay: <strong>Số lead hôm nay</strong> · <strong>Lead Tele sale</strong> · <strong>Lead Booking</strong>. Hiển thị theo vai trò của bạn. Bấm ô để nhảy trang chi tiết.</p>
+            <p><strong>Trang chủ:</strong> Dashboard có 3 ô hôm nay: <strong>Số lead hôm nay</strong> · <strong>Lead Tele sale</strong> · <strong>Lead Booking</strong>. Hiển thị theo vai trò của bạn. Bấm ô để nhảy trang chi tiết. Bảng bên dưới là toàn bộ khách của bạn, lọc nhanh bằng <strong>Tất cả</strong> · <strong>Tele</strong> · <strong>Tiếp đón</strong>.</p>
             <p><strong>Thông báo:</strong> Chuông góc phải nháy khi có lead mới / booking đổi trạng thái / tin nhắn. Bấm chuông xem chi tiết.</p>
             <p><strong>Đổi mật khẩu:</strong> Avatar góc phải → Đổi mật khẩu.</p>
         </div>

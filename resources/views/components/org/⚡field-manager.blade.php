@@ -367,7 +367,7 @@ new class extends Component
     </div>
 
     {{-- Tabs: Quản lý trường | Tổng quan quy tắc --}}
-    <div class="flex items-center gap-1 mb-5 border-b border-gold-100">
+    <div class="flex items-center gap-1 mb-5 border-b border-gold-100 m-tabs">
         <button wire:click="$set('view', 'manage')"
                 class="text-sm font-semibold px-4 py-2.5 -mb-px border-b-2 {{ $view === 'manage' ? 'border-gold-600 text-gold-700' : 'border-transparent text-ink/50 hover:text-gold-700' }}">
             Quản lý trường
