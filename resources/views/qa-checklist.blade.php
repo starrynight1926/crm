@@ -93,9 +93,8 @@
             'Cutoff U6: sale check-in đúng cutoff (VD 08:36) → phải vào bucket A, không phải OFF',
             'Guard U7: xoá <code>UpsDailyConfirm</code> hôm nay → callback da_toi → KHÔNG auto-assign (log "chưa chốt UPS")',
         ],
-        '9. Reconcile drift' => [
-            'Chạy <code>php artisan sb:reconcile-bookings --dry-run</code> → in stats (seen, matched, backfilled, status_changed, cv_synced)',
-            'Chạy <code>php artisan sb:reconcile-bookings</code> → booking cũ có <code>sb_khung_gio_id</code>, <code>sb_dich_vu_id</code>, <code>scheduled_end_at</code> được backfill (nếu sbooking có data)',
+        '9. Đồng bộ bù booking' => [
+            'Chạy <code>php artisan bookings:sync</code> → in số booking gửi lại, kéo về, cập nhật; chạy lại lần nữa phải ra cập nhật 0',
             '<code>sync_status</code> cập nhật khớp trang_thai sbooking (<code>cho_duyet</code> → <code>synced</code>, <code>da_duyet</code> → <code>approved</code>, <code>da_toi</code> → <code>checkedin</code>, <code>da_xong</code> → <code>done</code>)',
         ],
         '10. Auto-map users.sbooking_user_id' => [

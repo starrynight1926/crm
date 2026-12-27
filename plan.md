@@ -235,13 +235,14 @@ Bổ sung nối tiếp 6.21. Không đụng phase đã done. Chốt thiết kế
 ### 6.26.d — Gán tiếp đón khi Admin duyệt
 - [x] Form duyệt booking (sbooking): khi mở, `tiep_don_user_id null` + nguồn UPS-based (MKT/MKT_BR):
   - UPS đã confirm cho cơ sở đó ngày `ngay_dat` → **auto-fill gợi ý** sale kế tiếp UPS list (admin bấm Duyệt = xác nhận, hoặc đổi tay).
-  - Chưa confirm → hiện "Chưa chốt UPS list ngày {DD/MM}" + admin bắt buộc chọn tay.
+  - Chưa confirm → hiện "Chưa chốt UPS list ngày {DD/MM}" + admin chọn tay hoặc để trống (2026-12-27: để trống → "Chờ chia sale tiếp đón", CRM chia khi chốt UPS).
 - [x] Nguồn khác (SA/BA/BOD/WI/CM): giữ nguyên `sale_id = nguoi_tao_id` như logic 2026-08-18 (không đổi).
 - [x] Bỏ auto-dispatch UPS khi khách check-in (`BookingEventController`): guard `isUpsBased + owner null` giờ gần như no-op vì admin đã gán lúc duyệt — giữ code làm safety net, không xoá.
+- [x] 2026-12-27: đồng bộ booking đẩy ngay, bỏ worker; cron 5 phút `bookings:sync` gửi lại/kéo bù (chi tiết `result.md`).
 
 ### 6.26.e — Test & QA
 - [ ] Feature: sale A là tiếp đón booking B → 3 API OK, log actor SCRM. Sale khác gọi → 403.
-- [ ] Feature: admin duyệt MKT booking (a) UPS confirmed → gợi ý sale; (b) chưa confirm → chọn tay bắt buộc.
+- [ ] Feature: admin duyệt MKT booking (a) UPS confirmed → gợi ý sale; (b) chưa confirm → chọn tay hoặc để trống.
 - [ ] Feature: sale bật "Bận" → UPS skip; booking đã gán giữ nguyên; badge hiển thị.
 - [ ] Manual: sale login sbooking không thấy 3 nút; admin vẫn thấy.
 - [ ] Ghi `result.md`.

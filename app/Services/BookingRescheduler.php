@@ -23,7 +23,7 @@ class BookingRescheduler
     public function __construct(private SbookingClient $sb) {}
 
     /**
-     * @return array{ok:bool,reason?:string,new_id?:int}
+     * @return array{ok:bool,reason?:string,new?:BookingLog}
      */
     public function reschedule(BookingLog $old, Carbon $newAt, string $reason, User $actor): array
     {
@@ -42,15 +42,13 @@ class BookingRescheduler
         $newEndAt = $newAt->copy()->addMinutes($phut > 0 ? $phut : 30);
 
         try {
-            return DB::transaction(function () use ($old, $newAt, $newEndAt, $reason, $actor) {
+            $new = DB::transaction(function () use ($old, $newAt, $newEndAt, $reason, $actor) {
                 // 1) Mark old as rescheduled + flag sync cancel.
                 $old->update([
                     'status'      => BookingLog::STATUS_HUY_DOI_LICH,
                     'sync_status' => 'canceled',
                     'sync_error'  => 'Sale hẹn lại: ' . $reason,
                 ]);
-                // Push cancel sang sbooking (silent fail — nếu push lỗi vẫn giữ state local).
-                try { $this->sb->pushBookingUpdate($old); } catch (Throwable) {}
 
                 // 2) Clone new BookingLog, reset sync + ngày giờ mới.
                 $new = $old->replicate();
@@ -74,10 +72,7 @@ class BookingRescheduler
                 }
                 if ($cvSync) $new->consultants()->sync($cvSync);
 
-                // 4) Push booking mới sang sbooking (silent fail — admin sẽ thấy sync_status=pending).
-                try { $this->sb->pushBooking($new); } catch (Throwable) {}
-
-                // 5) Audit log.
+                // 4) Audit log.
                 LeadStatusLog::record(
                     $old->lead,
                     'reschedule',
@@ -86,13 +81,22 @@ class BookingRescheduler
                     $actor->id
                 );
 
-                // 6) Sync lead.booking_status (hook map theo booking mới nhất).
+                // 5) Sync lead.booking_status (hook map theo booking mới nhất).
                 BookingLog::syncLeadBookingStatus($old->lead_id);
 
-                return ['ok' => true, 'new_id' => $new->id];
+                return $new;
             });
         } catch (Throwable $e) {
             return ['ok' => false, 'reason' => 'Lỗi hệ thống khi hẹn lại: ' . $e->getMessage()];
         }
+
+        // Gửi sau khi đã lưu xong: hủy lịch cũ trước để trả chỗ, rồi tạo lịch mới. Lỗi mạng thì cron gửi lại.
+        if ($old->sbooking_booking_id && ! $this->sb->pushBookingUpdate($old) && $this->sb->lastFailureRetryable()) {
+            $new->update(['sync_status' => 'pending']); // sbooking đang lỗi, khỏi bắt user chờ thêm lần nữa
+        } else {
+            $this->sb->pushOrRetryLater($new);
+        }
+
+        return ['ok' => true, 'new' => $new];
     }
 }

@@ -76,4 +76,14 @@ class WebhookTest extends TestCase
         $this->postJson('/webhook/lead/' . $connection->webhook_token, ['name' => 'X', 'phone' => '0909555666'])
             ->assertStatus(401);
     }
+
+    public function test_xu_ly_ngay_sau_response_khong_cho_worker(): void
+    {
+        config(['queue.default' => 'database']);
+        $connection = $this->makeConnection();
+        $this->postJson('/webhook/lead/' . $connection->webhook_token, ['name' => 'Khách Web', 'phone' => '0909777888'])->assertStatus(202);
+
+        $this->assertDatabaseHas('leads', ['phone' => \App\Models\Lead::normalizePhone('0909777888')]);
+        $this->assertSame(0, \Illuminate\Support\Facades\DB::table('jobs')->count());
+    }
 }

@@ -4,7 +4,8 @@ namespace App\Events;
 
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
-use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
+use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
+use Illuminate\Contracts\Broadcasting\ShouldRescue;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
@@ -13,7 +14,7 @@ use Illuminate\Queue\SerializesModels;
  * Blade lead-form listen kênh `lead.{leadId}` → gọi $wire.$refresh() để reflect ngay,
  * không cần F5. Fix delay "duyệt bên sbooking → scrm chưa hiện".
  */
-class BookingStatusSynced implements ShouldBroadcast
+class BookingStatusSynced implements ShouldBroadcastNow, ShouldRescue
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 

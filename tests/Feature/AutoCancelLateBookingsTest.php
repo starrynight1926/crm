@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AppSetting;
 use App\Models\BookingLog;
 use App\Models\Facility;
 use App\Models\Lead;
@@ -9,14 +10,10 @@ use App\Models\OrgUnit;
 use App\Models\User;
 use App\Services\SbookingClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Mockery;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
-/**
- * Phase 6.29 fix — AutoCancelLateBookings race condition.
- * Khách bấm "đã tới" trên sbooking nhưng webhook lag → trước giờ bị auto-hủy oan.
- * Giờ command verify qua sbooking trước khi hủy.
- */
+/** Auto-hủy khách trễ: tin check-in có thể bị mất nên chỉ hủy khi vừa kéo được dữ liệu sbooking. */
 class AutoCancelLateBookingsTest extends TestCase
 {
     use RefreshDatabase;
@@ -56,55 +53,61 @@ class AutoCancelLateBookingsTest extends TestCase
         ], $overrides));
     }
 
-    public function test_rescues_booking_when_sbooking_says_customer_arrived(): void
+    private function pulled(?\Carbon\Carbon $at): void
     {
-        $this->mock(SbookingClient::class, function ($m) {
-            $m->shouldReceive('fetchOne')->with(12345)->andReturn([
-                'trang_thai' => 'da_duyet',
-                'trang_thai_khach' => 'da_toi',
-            ]);
-            $m->shouldNotReceive('pushBookingUpdate');
-        });
-
-        $bl = $this->makeBooking();
-
-        $this->artisan('bookings:auto-cancel-late')->assertExitCode(0);
-
-        $bl->refresh();
-        $this->assertEquals('checkedin', $bl->sync_status);
-        $this->assertEquals(BookingLog::STATUS_DA_XAC_NHAN, $bl->status);
+        AppSetting::set('sbooking_pulled_at', $at?->toDateTimeString());
     }
 
-    public function test_cancels_when_sbooking_still_pending(): void
+    public function test_khong_huy_booking_da_dong_bo_khi_chua_keo_duoc_sbooking(): void
     {
-        $this->mock(SbookingClient::class, function ($m) {
-            $m->shouldReceive('fetchOne')->andReturn([
-                'trang_thai' => 'da_duyet',
-                'trang_thai_khach' => null,
-            ]);
-            $m->shouldReceive('pushBookingUpdate')->andReturn(true);
-        });
+        $this->mock(SbookingClient::class, fn ($m) => $m->shouldNotReceive('pushBookingUpdate'));
+        $bl = $this->makeBooking();
+        $local = $this->makeBooking(['sbooking_booking_id' => null, 'sync_status' => 'failed']);
 
+        foreach ([null, now()->subMinutes(20)] as $at) {
+            $this->pulled($at);
+            $this->artisan('bookings:auto-cancel-late')->assertExitCode(0);
+            $this->assertSame('approved', $bl->refresh()->sync_status);
+        }
+        $this->assertSame('canceled', $local->refresh()->sync_status); // chỉ có trong CRM thì vẫn hủy
+    }
+
+    public function test_huy_khi_du_lieu_sbooking_moi(): void
+    {
+        $this->pulled(now());
+        $this->mock(SbookingClient::class, fn ($m) => $m->shouldReceive('pushBookingUpdate')->once()->andReturn(true));
         $bl = $this->makeBooking();
 
         $this->artisan('bookings:auto-cancel-late')->assertExitCode(0);
 
-        $bl->refresh();
-        $this->assertEquals('canceled', $bl->sync_status);
+        $this->assertSame('canceled', $bl->refresh()->sync_status);
+    }
+
+    public function test_sbooking_loi_thi_chi_goi_mot_lan_con_lai_de_cron_gui(): void
+    {
+        $this->pulled(now());
+        config(['services.booking.api_url' => 'http://sbooking.test/api', 'services.booking.api_token' => 'tok']);
+        Http::fake(['*' => Http::response('', 503)]);
+        $a = $this->makeBooking();
+        $b = $this->makeBooking(['sbooking_booking_id' => 999]);
+
+        $this->artisan('bookings:auto-cancel-late')->assertExitCode(0);
+
+        Http::assertSentCount(1);
+        foreach ([$a, $b] as $bl) {
+            $this->assertSame('canceled', $bl->refresh()->sync_status);
+            $this->assertTrue($bl->hasUnsentChanges());
+        }
     }
 
     public function test_grace_period_is_30_minutes(): void
     {
-        $this->mock(SbookingClient::class, function ($m) {
-            $m->shouldNotReceive('fetchOne');
-            $m->shouldNotReceive('pushBookingUpdate');
-        });
-
-        $bl = $this->makeBooking(['scheduled_at' => now()->subMinutes(20)]); // chưa quá 30'
+        $this->pulled(now());
+        $this->mock(SbookingClient::class, fn ($m) => $m->shouldNotReceive('pushBookingUpdate'));
+        $bl = $this->makeBooking(['scheduled_at' => now()->subMinutes(20)]);
 
         $this->artisan('bookings:auto-cancel-late')->assertExitCode(0);
 
-        $bl->refresh();
-        $this->assertNotEquals('canceled', $bl->sync_status);
+        $this->assertSame('approved', $bl->refresh()->sync_status);
     }
 }

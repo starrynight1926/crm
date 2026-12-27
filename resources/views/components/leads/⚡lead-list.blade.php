@@ -483,7 +483,7 @@ new class extends Component
             $fac = $bl->facility ? (($bl->facility->parent?->name ? $bl->facility->parent->name . ' › ' : '') . $bl->facility->name) : '-';
             $bs = $bl->doctorDisplayName() ?: '-';
             $dv = $bl->serviceDisplayName() ?: '-';
-            $cv = $bl->consultants->isNotEmpty() ? $bl->consultants->pluck('name')->implode(', ') : '-';
+            $cv = $bl->consultants->isNotEmpty() ? $bl->consultants->pluck('name')->implode(', ') : ($bl->greeterLabel() ?? '-');
             $status = \App\Models\BookingLog::STATUSES[$bl->status] ?? $bl->status;
             $sync = $syncLabels[$bl->sync_status] ?? '';
 

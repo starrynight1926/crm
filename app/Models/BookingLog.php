@@ -21,6 +21,12 @@ class BookingLog extends Model
     public const STATUS_CHO_XAC_NHAN = 'cho_xac_nhan';
     public const STATUS_HUY_DOI_LICH = 'huy_doi_lich';
 
+    /** sync_status nghĩa là admin sbooking đã duyệt và lịch còn hiệu lực. */
+    public const SYNC_APPROVED = ['approved', 'checkedin'];
+
+    /** Dịch vụ combo (Xông + YHPĐ): 1 booking CRM ứng với 2 booking sbooking. */
+    public const COMBO_SB_DICH_VU_ID = 41;
+
     public const STATUSES = [
         self::STATUS_DA_XAC_NHAN  => 'Đã xác nhận',
         self::STATUS_CHO_XAC_NHAN => 'Chờ xác nhận',
@@ -37,6 +43,39 @@ class BookingLog extends Model
         'co_kham_cls' => 'boolean',
         'past_consultant_user_ids' => 'array',
     ];
+
+    /** Trạng thái booking bên sbooking → sync_status. null = không có gì để đổi. */
+    public static function syncStatusFromSbooking(?string $trangThai, ?string $trangThaiKhach): ?string
+    {
+        return match (true) {
+            $trangThai === 'da_xong' => 'done',
+            $trangThai === 'huy', $trangThaiKhach === 'huy' => 'canceled',
+            in_array($trangThaiKhach, ['da_toi', 'toi_tre'], true) => 'checkedin',
+            $trangThai === 'da_duyet' => 'approved',
+            $trangThai === 'cho_duyet' => 'synced',
+            $trangThai === 'tu_choi' => 'rejected',
+            default => null,
+        };
+    }
+
+    /** Booking đã có bên sbooking nhưng lần sửa/hủy gần nhất chưa gửi được (synced_at bị xóa). Cron gửi lại. */
+    public function hasUnsentChanges(): bool
+    {
+        return $this->sbooking_booking_id && ! $this->synced_at;
+    }
+
+    /** Đổi người tiếp đón (CV1), giữ nguyên các CV còn lại. */
+    public function setGreeter(User $sale): void
+    {
+        $sync = [$sale->id => ['position' => 1]];
+        foreach ($this->consultants()->get() as $cv) {
+            if ((int) $cv->pivot->position !== 1 && $cv->id !== $sale->id) {
+                $sync[$cv->id] = ['position' => $cv->pivot->position];
+            }
+        }
+        $this->syncConsultantsTracked($sync);
+        $this->unsetRelation('consultants');
+    }
 
     /**
      * Sync consultants + track past CV1 khi bị thay: user cũ vẫn thấy lead (readonly).
@@ -124,6 +163,20 @@ class BookingLog extends Model
             ->withPivot('position')
             ->withTimestamps()
             ->orderBy('booking_log_consultants.position');
+    }
+
+    /** Nhãn khi booking chưa có người tiếp đón (CV1). null = đã có người, hoặc lịch đã kết thúc/hủy. */
+    public function greeterLabel(): ?string
+    {
+        if ($this->status === self::STATUS_HUY_DOI_LICH
+            || $this->consultants->contains(fn ($cv) => (int) $cv->pivot->position === 1)) {
+            return null;
+        }
+        return match (true) {
+            in_array($this->sync_status, self::SYNC_APPROVED, true) => 'Chờ chia sale tiếp đón',
+            in_array($this->sync_status, [null, 'pending', 'synced', 'failed'], true) => 'Chưa chốt người tiếp đón',
+            default => null,
+        };
     }
 
     public function statusLabel(): string

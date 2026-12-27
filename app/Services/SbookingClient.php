@@ -23,12 +23,32 @@ use Throwable;
  */
 class SbookingClient
 {
+    /** Lần pushBooking vừa rồi fail vì mạng/sbooking lỗi tạm (thử lại được), không phải bị từ chối. */
+    private bool $lastFailureRetryable = false;
+
+    /**
+     * Đẩy ngay; lỗi tạm thời thì để 'pending' cho cron bookings:sync gửi lại. Trả true = sbooking đã nhận.
+     * Sau khi gọi, sync_status là 'synced' | 'pending' (chờ gửi lại) | 'failed' (bị từ chối).
+     */
+    public function pushOrRetryLater(BookingLog $log): bool
+    {
+        if ($this->pushBooking($log)) return true;
+        if ($this->lastFailureRetryable) $log->update(['sync_status' => 'pending']);
+        return false;
+    }
+
+    public function lastFailureRetryable(): bool
+    {
+        return $this->lastFailureRetryable;
+    }
+
     /**
      * Push 1 booking_log sang sbooking. Ghi kết quả vào chính bản ghi.
      * Trả về true nếu OK, false nếu fail (đã ghi sync_error).
      */
     public function pushBooking(BookingLog $log): bool
     {
+        $this->lastFailureRetryable = false;
         $token = config('services.booking.api_token');
         $baseUrl = rtrim(config('services.booking.api_url') ?: '', '/');
 
@@ -132,17 +152,21 @@ class SbookingClient
             // 2026-08-18: Tele phụ trách phase 2 SCRM — sbooking modal Duyệt hiện info "Tele: X" cho nguồn MKT/BDM/BOD/Walk-in.
             'tele_owner_id'      => $owner?->id,
             'tele_owner_name'    => $owner?->name,
+            // Gửi lại sau timeout: sbooking trả về booking đã tạo thay vì tạo thêm cái nữa.
+            'chong_trung'        => true,
         ];
 
         try {
-            $response = Http::withToken($token)->connectTimeout(3)->timeout(30)->acceptJson()
+            $response = Http::withToken($token)->connectTimeout(3)->timeout(10)->acceptJson()
                 ->post($baseUrl . '/bookings', $payload);
         } catch (Throwable $e) {
+            $this->lastFailureRetryable = true;
             $this->markFailed($log, 'HTTP fail: ' . $e->getMessage());
             return false;
         }
 
         if (! $response->successful()) {
+            $this->lastFailureRetryable = $response->serverError() || $response->status() === 429;
             // Parse JSON message nếu có (VD sbooking trả 409 room_full với {message: "..."})
             $body = $response->json();
             $reason = is_array($body) && ! empty($body['message'])
@@ -155,6 +179,12 @@ class SbookingClient
         $body = $response->json();
         if (! isset($body['id'])) {
             $this->markFailed($log, 'Response thiếu id: ' . substr($response->body(), 0, 300));
+            return false;
+        }
+
+        // Sbooking trả booking cũ mà booking đó đã thuộc bản ghi khác → sale đặt trùng, không phải gửi lại.
+        if (BookingLog::where('sbooking_booking_id', (int) $body['id'])->whereKeyNot($log->id)->exists()) {
+            $this->markFailed($log, 'Khách đã có booking trùng phòng, giờ và dịch vụ này: ' . ($body['ma_booking'] ?? '#' . $body['id']) . '.');
             return false;
         }
 
@@ -178,11 +208,13 @@ class SbookingClient
 
     /**
      * Phase C1.e (2026-08-02) — push edit sang sbooking khi user sửa booking bên scrm.
-     * Chỉ chạy cho booking đã sync (có sbooking_booking_id). Silent fail nếu lỗi — sync_error ghi log.
+     * Chỉ chạy cho booking đã sync (có sbooking_booking_id). Gửi trạng thái hiện tại của booking, nên
+     * lỗi tạm thời chỉ cần xóa synced_at: cron bookings:sync gửi lại bản mới nhất (xem hasUnsentChanges).
      * Payload gồm: note, sale_id (CV#1 map qua users.sbooking_user_id), slot fields, extra fields.
      */
     public function pushBookingUpdate(BookingLog $log): bool
     {
+        $this->lastFailureRetryable = false;
         if (! $log->sbooking_booking_id) return false;
 
         $token = config('services.booking.api_token');
@@ -232,28 +264,44 @@ class SbookingClient
         // B5/2026-08-15: khi datasource auto-hủy (trễ 15'), báo trạng thái sang sbooking.
         if ($log->sync_status === 'canceled') {
             $payload['trang_thai'] = 'huy';
-            $payload['ly_do_huy'] = $log->sync_error ?: 'Khách trễ quá 15 phút chưa tới.';
+            $payload['ly_do_huy'] = $log->sync_error ?: 'CRM hủy lịch.';
         }
 
         try {
-            $response = \Illuminate\Support\Facades\Http::withToken($token)->connectTimeout(3)->timeout(30)->acceptJson()
+            $response = \Illuminate\Support\Facades\Http::withToken($token)->connectTimeout(3)->timeout(10)->acceptJson()
                 ->put($baseUrl . '/bookings/' . $log->sbooking_booking_id, $payload);
         } catch (Throwable $e) {
-            $this->markFailed($log, 'PUT fail: ' . $e->getMessage());
-            return false;
+            return $this->keepForRetry($log, $e->getMessage());
         }
 
         if (! $response->successful()) {
+            if ($response->serverError() || $response->status() === 429) {
+                return $this->keepForRetry($log, 'HTTP ' . $response->status());
+            }
             $body = $response->json();
             $reason = is_array($body) && ! empty($body['message'])
                 ? $body['message']
                 : 'HTTP ' . $response->status() . ': ' . substr($response->body(), 0, 500);
-            $this->markFailed($log, $reason);
+            // Lịch đã hủy thì giữ nguyên trạng thái hủy: chuyển 'failed' sẽ mời user bấm "Thử lại" tạo lại booking.
+            if ($log->sync_status === 'canceled') {
+                $log->update(['synced_at' => now()]);
+                Log::warning('Sbooking không nhận lệnh hủy', ['booking' => $log->sbooking_booking_id, 'reason' => $reason]);
+            } else {
+                $this->markFailed($log, $reason);
+            }
             return false;
         }
 
-        $log->update(['sync_error' => null, 'synced_at' => now()]);
+        $log->update(['sync_error' => $log->sync_status === 'canceled' ? $log->sync_error : null, 'synced_at' => now()]);
         return true;
+    }
+
+    private function keepForRetry(BookingLog $log, string $reason): bool
+    {
+        $this->lastFailureRetryable = true;
+        $log->update(['synced_at' => null]);
+        Log::warning('Chưa gửi được thay đổi booking sang sbooking', ['booking' => $log->sbooking_booking_id, 'reason' => $reason]);
+        return false;
     }
 
     /**
@@ -273,7 +321,7 @@ class SbookingClient
         }
 
         try {
-            $r = \Illuminate\Support\Facades\Http::withToken($token)->connectTimeout(3)->timeout(20)->acceptJson()
+            $r = \Illuminate\Support\Facades\Http::withToken($token)->connectTimeout(3)->timeout(5)->acceptJson()
                 ->post($baseUrl . '/bookings/' . $log->sbooking_booking_id . '/comments', [
                     'noi_dung' => $content,
                     'sbooking_user_id' => $sbookingUserId,
@@ -435,6 +483,30 @@ class SbookingClient
         }
     }
 
+    /**
+     * Gán sale tiếp đón cho booking đã duyệt còn trống. Sbooking từ chối nếu admin đã chọn người khác.
+     * Không đụng sync_status: booking vẫn "đã duyệt", lần chia sau thử lại được.
+     *
+     * @return array{ok:bool, reason:string, unreachable:bool}
+     */
+    public function assignGreeter(BookingLog $log, User $sale): array
+    {
+        $token = config('services.booking.api_token');
+        $baseUrl = rtrim(config('services.booking.api_url') ?: '', '/');
+        if (! $token || ! $baseUrl) return ['ok' => false, 'reason' => 'Chưa cấu hình sbooking API.', 'unreachable' => true];
+        try {
+            $r = Http::withToken($token)->connectTimeout(3)->timeout(10)->acceptJson()
+                ->patch($baseUrl . '/bookings/' . (int) $log->sbooking_booking_id . '/tiep-don', [
+                    'tiep_don_user_id' => (int) $sale->sbooking_user_id,
+                ]);
+        } catch (Throwable $e) {
+            return ['ok' => false, 'reason' => 'Không gọi được sbooking: ' . $e->getMessage(), 'unreachable' => true];
+        }
+        if ($r->successful()) return ['ok' => true, 'reason' => '', 'unreachable' => false];
+
+        return ['ok' => false, 'reason' => $r->json('message') ?: 'sbooking trả HTTP ' . $r->status(), 'unreachable' => $r->serverError()];
+    }
+
     private function markFailed(BookingLog $log, string $reason): void
     {
         $log->update([
@@ -533,30 +605,6 @@ class SbookingClient
             return $resp->successful();
         } catch (Throwable $e) {
             return false;
-        }
-    }
-
-    /**
-     * Phase 6.29 fix — fetch state của 1 booking từ sbooking để verify trước khi CRM auto-hủy.
-     * Trả array ['trang_thai' => .., 'trang_thai_khach' => ..] hoặc null nếu lỗi/không tồn tại.
-     */
-    public function fetchOne(int $sbookingId): ?array
-    {
-        $token = config('services.booking.api_token');
-        $baseUrl = rtrim(config('services.booking.api_url') ?: '', '/');
-        if (! $token || ! $baseUrl) return null;
-        try {
-            $resp = Http::withToken($token)->connectTimeout(3)->timeout(10)->acceptJson()
-                ->get($baseUrl . '/bookings/' . $sbookingId);
-            if (! $resp->successful()) return null;
-            $data = $resp->json('data') ?? $resp->json();
-            if (! is_array($data)) return null;
-            return [
-                'trang_thai' => $data['trang_thai'] ?? null,
-                'trang_thai_khach' => $data['trang_thai_khach'] ?? null,
-            ];
-        } catch (Throwable $e) {
-            return null;
         }
     }
 }

@@ -10,7 +10,7 @@ Xem chi tiết thiết kế: [`scope.md`](scope.md) · ERD: [`ERD.md`](ERD.md) �
 - Blade + Livewire 3 + Alpine.js (không npm — Livewire bundle sẵn Alpine, không load CDN riêng)
 - Laravel Reverb (WebSocket real-time)
 - 2 DB: `mysql` (clean, default) + `pgsql` (raw ingest / import batch)
-- Queue: database (dev cần `php artisan queue:work`)
+- Queue: database, chỉ cho import/ads/backup (dev cần `php artisan queue:work --stop-when-empty`)
 
 ## Cài đặt lần đầu (dev)
 
@@ -43,7 +43,8 @@ php artisan sb:sync-users          # kéo users sbooking + auto-map users.sbooki
 
 ```bash
 php artisan serve --port=81        # hoặc dùng Laragon virtual host lara-datasource.test:81
-php artisan queue:work             # xử lý raw → clean pipeline
+php artisan queue:work --stop-when-empty   # xử lý raw → clean pipeline
+php artisan bookings:sync          # gửi lại / kéo booking với sbooking (production: cron, xem deploy/cron)
 php artisan reverb:start           # WebSocket cho real-time toast + refresh Livewire
 ```
 
@@ -80,14 +81,13 @@ Sự kiện quan trọng:
 
 Xem [`app/Http/Controllers/Api/BookingEventController.php`](app/Http/Controllers/Api/BookingEventController.php), [`app/Http/Controllers/Api/UpsAttendanceController.php`](app/Http/Controllers/Api/UpsAttendanceController.php).
 
-### Reconcile drift
+### Đồng bộ bù
 
-Backfill dữ liệu cũ bị lệch:
+Mọi thao tác được đẩy ngay. `bookings:sync` (cron 5 phút, xem `deploy/cron/README.md`) gửi lại cái bị lỗi và kéo thay đổi bị mất:
 
 ```bash
-php artisan sb:reconcile-bookings --dry-run   # xem trước
-php artisan sb:reconcile-bookings              # apply
-php artisan sb:reconcile-bookings --since=2026-08-01
+php artisan bookings:sync
+php artisan bookings:sync --since="2026-12-20 00:00"
 ```
 
 ## UPS System (Ưu tiên phân số)
@@ -110,7 +110,7 @@ php artisan sb:sync-services
 php artisan sb:sync-rooms
 php artisan sb:sync-bac-si
 php artisan sb:sync-users               # kèm auto-map sbooking_user_id
-php artisan sb:reconcile-bookings       # backfill drift
+php artisan bookings:sync               # gửi lại + kéo bù booking
 ```
 
 ## Quy ước code

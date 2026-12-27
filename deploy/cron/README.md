@@ -1,64 +1,37 @@
-# Deploy — Cron (shared hosting)
+# Cron trên shared hosting (cPanel)
 
-Cho môi trường không có Supervisor (shared hosting / cPanel).
+Mỗi app chỉ cần **một** cron, 5 phút một lần. Không chạy worker thường trực.
 
-## Setup 1 lần
+| App | Lệnh cron (`*/5 * * * *`) |
+|---|---|
+| CRM | `bash /home/sweetsic/public_html/data.sweetsica.com/deploy/cron/run.sh` |
+| sbooking | `bash /home/sweetsic/public_html/sbooking.sweetsica.com/deploy/cron/run.sh` |
 
-Sau `git pull`, cấp quyền exec:
-```bash
-chmod +x deploy/cron/queue-drain.sh
-```
+## Cài đặt
 
-## cPanel Cron Jobs
+1. `git pull` cả hai app (sbooking trước, CRM sau).
+2. Thêm 2 cron trên.
+3. **Xóa các cron cũ** gọi `queue-drain.sh`, `queue:work` hoặc `schedule:run`, kẻo chạy hai lần.
+4. Dừng worker cũ còn sống: `php artisan queue:restart`.
 
-Vào **cPanel → Advanced → Cron Jobs**, thêm entry:
+PHP khác mặc định thì đặt trước lệnh: `PHP_BIN=/opt/cpanel/ea-php84/root/usr/bin/php`.
 
-| Field   | Value  |
-|---------|--------|
-| Minute  | `*/15` |
-| Hour    | `*`    |
-| Day     | `*`    |
-| Month   | `*`    |
-| Weekday | `*`    |
-| Command | `/home/sweetsic/public_html/data.sweetsica.com/deploy/cron/queue-drain.sh` |
+## Cái gì chạy ngay, cái gì chờ cron
 
-**Không dùng `* * * * *`** — shared host (cPanel) hay auto-throttle cron minute,
-rewrite thành `*/15` hoặc random interval để chống flood. Không phải bug script.
-
-Script tự loop bên trong (worker sống 14 phút, sleep 3s giữa lần pick job) →
-job đẩy trong 3-5s, không phụ thuộc cron interval.
+| Việc | Bình thường | Khi lỗi mạng |
+|---|---|---|
+| Tạo, sửa, hủy, hẹn lại booking từ CRM | Ngay | `bookings:sync` gửi lại trong 24 giờ |
+| Duyệt, check-in, đổi sale từ sbooking | Ngay | `bookings:sync` kéo về |
+| Lead từ landing page | Ngay | Hàng đợi |
+| Import file, đồng bộ ads, backup | Lượt cron kế tiếp | Lượt sau |
 
 ## Kiểm tra
 
-Sau 1-2 phút:
 ```bash
-tail -f /home/sweetsic/public_html/data.sweetsica.com/storage/logs/queue.log
+tail -f storage/logs/cron.log      # mỗi 5 phút có START ... END
+php artisan bookings:sync          # chạy tay một lượt
+php artisan bookings:sync --since="2026-12-20 00:00"   # kéo bù từ một mốc cũ hơn
 ```
 
-Thấy `START queue:work` mỗi phút → OK. Có `SKIP` = batch trước chưa xong (flock chống chạy chồng, an toàn).
-
-## Đặc điểm
-
-- **Self-loop worker** sống ~14 phút (`--max-time=840`), tự thoát trước cron kế tiếp.
-- **`--sleep=3`**: khi hết job worker ngủ 3s rồi check lại → job mới đẩy trong 3-5s.
-- **flock** chống 2 instance chạy song song (nếu cron trigger sớm hơn) → an toàn.
-- **Log rotate tay** giữ 5 file × 2MB (không cần logrotate).
-- **PHP binary** default = `php`. Đổi qua env: `PHP_BIN=/opt/cpanel/ea-php85/root/usr/bin/php`.
-- **Worker lifetime** đổi qua env: `WORKER_MAX_TIME=300` (5 phút) cho debug.
-
-## Delay
-
-- Job đẩy trong **~3-5 giây** khi worker đang sống (đa số thời gian).
-- Trường hợp worker vừa exit (max-time hết) + cron chưa gọi lại: delay tối đa =
-  cron interval (khuyến nghị 15 phút → worst-case 60s giữa 2 lần cron gọi vì
-  worker đã chạy 14/15 phút xong).
-
-## Reload code sau deploy
-
-Sau `git pull` có sửa Job/Service, worker đang sống vẫn giữ code cũ trong RAM. Chạy:
-
-```bash
-php artisan queue:restart
-```
-
-Worker sẽ tự thoát ở lần pick job kế tiếp, cron sau spawn worker mới với code mới.
+Chu kỳ phải chia hết cho 5 phút và không quá 5 phút: lệnh định kỳ chỉ chạy khi cron trúng đúng phút của nó
+(ví dụ 02:15). Đặt `*/10` hoặc `*/19` thì một số lệnh hằng ngày không bao giờ chạy.

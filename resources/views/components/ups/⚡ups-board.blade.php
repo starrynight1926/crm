@@ -7,6 +7,7 @@ use App\Models\PoolUnit;
 use App\Models\UpsConfig;
 use App\Models\UpsDailyConfirm;
 use App\Models\User;
+use App\Services\Ups\BookingGreeterAssigner;
 use App\Services\Ups\UpsBucketResolver;
 use Illuminate\Support\Facades\DB;
 use Livewire\Component;
@@ -266,7 +267,24 @@ new class extends Component
             ['facility_pool_unit_id' => $facilityPoolUnitId, 'work_date' => $today],
             ['confirmed_by' => auth()->id(), 'confirmed_at' => now()]
         );
-        session()->flash('ups_msg', 'Đã chốt UPS hôm nay cho cơ sở này.');
+        session()->flash('ups_msg', 'Đã chốt UPS hôm nay cho cơ sở này. ' . $this->runGreeterAssign($facilityPoolUnitId));
+    }
+
+    /** Chia sale UPS vào các booking hôm nay đã duyệt mà chưa có người tiếp đón. */
+    public function assignOpenBookings(int $facilityPoolUnitId): void
+    {
+        abort_unless(auth()->user()?->hasPermission('ups.confirm_daily'), 403);
+        session()->flash('ups_msg', $this->runGreeterAssign($facilityPoolUnitId));
+    }
+
+    private function runGreeterAssign(int $facilityPoolUnitId): string
+    {
+        $res = app(BookingGreeterAssigner::class)->assign($facilityPoolUnitId, auth()->user());
+        $msg = $res['assigned']
+            ? "Đã chia sale tiếp đón cho {$res['assigned']} lịch."
+            : ($res['errors'] ? 'Chưa chia được lịch nào.' : 'Không có lịch nào đang chờ chia sale.');
+
+        return $res['errors'] ? $msg . ' Lỗi: ' . implode(' · ', $res['errors']) : $msg;
     }
 
     public function unconfirmDaily(int $facilityPoolUnitId): void
@@ -326,6 +344,7 @@ new class extends Component
                     'saleStatus' => $saleStatus,
                     'availableSales' => $sales->reject(fn ($u) => in_array($u->id, $checkedInIds, true))->values(),
                     'confirmed' => UpsDailyConfirm::isConfirmed($facility->id, $today),
+                    'openBookings' => app(BookingGreeterAssigner::class)->pendingQuery($facility->id)->count(),
                     'cutoff' => UpsConfig::cutoffFor($facility->id),
                 ];
             }
@@ -383,6 +402,7 @@ new class extends Component
                             @if ($fb['confirmed'])
                                 <span class="bg-emerald-100 text-emerald-700 text-xs font-semibold px-3 py-1.5 rounded mr-2">✓ Đã chốt UPS hôm nay</span>
                                 @if ($canConfirm)
+                                    <button wire:click="assignOpenBookings({{ $facility->id }})" wire:loading.attr="disabled" wire:target="assignOpenBookings" class="bg-gold-600 hover:bg-gold-700 disabled:opacity-60 text-white text-xs font-semibold px-3 py-1.5 rounded mr-2">Chia sale vào các lịch còn trống ({{ $fb['openBookings'] }})</button>
                                     <button wire:click="unconfirmDaily({{ $facility->id }})" wire:confirm="Hủy chốt UPS cơ sở này? Chia số sẽ bị khóa lại tới khi chốt lại." class="bg-white border border-red-300 text-red-600 hover:bg-red-50 text-xs font-semibold px-3 py-1.5 rounded">Hủy chốt UPS</button>
                                 @endif
                             @elseif ($canConfirm)

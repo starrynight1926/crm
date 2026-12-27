@@ -87,13 +87,6 @@ new class extends Component
         };
     }
 
-    /** Map OrgUnit branch code → sbooking_co_so_id. Khớp Facility.booking_co_so_slug. */
-    public const BRANCH_TO_SB_COSO = [
-        'branch-hn'  => 1,  // CS1: 59NTN
-        'branch-hcm' => 2,  // CS2: 207NVT
-        'branch-dn'  => 3,  // CS3: 11-15TĐN
-    ];
-
     /** Short label hiển thị cột "Cơ sở" trong bảng. */
     public const SB_COSO_LABELS = [
         1 => 'CS1: 59NTN',
@@ -107,7 +100,7 @@ new class extends Component
         $branchId = AdminScope::currentBranchId();
         if (! $branchId) return null;
         $code = OrgUnit::where('id', $branchId)->value('code');
-        return self::BRANCH_TO_SB_COSO[$code] ?? null;
+        return \App\Support\SbookingCoSoMap::BRANCH_TO_SB_COSO[$code] ?? null;
     }
 
     public function addRow(): void

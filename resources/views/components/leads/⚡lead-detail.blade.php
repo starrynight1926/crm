@@ -601,6 +601,8 @@ new class extends Component
                                     <span class="font-medium text-sm">{{ $cv->name }}</span>
                                 </div>
                                 @endforeach
+                            @elseif ($latestBooking?->greeterLabel())
+                                <span class="text-xs bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded">{{ $latestBooking->greeterLabel() }}</span>
                             @endif
                             @if ($latestBooking?->service)
                             <div class="flex items-center gap-2">

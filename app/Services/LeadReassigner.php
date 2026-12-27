@@ -150,7 +150,9 @@ class LeadReassigner
                 ->get();
             foreach ($logs as $log) {
                 try {
-                    $this->sbooking->pushReassign($log, $newOwner, $actor, $reason);
+                    if ($this->sbooking->pushReassign($log, $newOwner, $actor, $reason)) {
+                        $log->setGreeter($newOwner);
+                    }
                 } catch (\Throwable $e) {
                     Log::warning('LeadReassigner::pushReassign fail', [
                         'booking_log_id' => $log->id,

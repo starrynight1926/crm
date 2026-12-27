@@ -187,6 +187,8 @@ new class extends Component
     public string $newBookingType = ''; // '' = -- Chọn --, 3 bucket: kham_ls | tu_van | dich_vu (2026-08-09 tách "tham_kham" thành 2 bucket con). Map sang booking_logs.type (tham_kham|dich_vu) khi save.
     /** @var array<int, array{gio_bat_dau: string, label: string}> Phase C1.d: slot đọc từ sbooking per phong */
     public array $availableSlots = [];
+    /** Gọi sbooking lấy giờ trống bị lỗi → báo đúng là chưa tải được, không báo "hết giờ". */
+    public bool $slotsLoadFailed = false;
     /** @var array<int, array{id:int, ten:string, so_slot_toi_da:int, kieu_phong:?string}> Phase C1.d: phòng của cơ sở */
     public array $availableRooms = [];
     /** @var array{booked:int, capacity:int, full:bool}|null Trạng thái slot của phòng đang chọn tại (ngày, giờ) — load live từ sbooking */
@@ -328,6 +330,7 @@ new class extends Component
             // Đợt C.3.b (2026-08-25): DV có khong_can_phong=1 (vd STC Japan làm ở nước ngoài) → phòng nullable.
             'newBookingRoomId'        => 'nullable|exists:sb_rooms,sbooking_id',
             'newBookingSbBacSiId'     => 'nullable|exists:sb_bac_si,sbooking_id',
+            'newBookingSbHoTroId'     => 'nullable|different:newBookingSbBacSiId',
             'newBookingServiceId'     => 'nullable|integer',
             'newBookingNote'          => 'nullable|string|max:1000',
             'newBookingSoLieuTrinh'   => 'nullable|string|max:40',
@@ -344,6 +347,7 @@ new class extends Component
             'newBookingFacilityId.required' => 'Chọn cơ sở — booking phải gắn cơ sở để đẩy sang sbooking.',
             'newBookingDate.required' => 'Chọn ngày đặt — không được để trống, sbooking cần ngày để hiện lịch.',
             'newBookingDate.after_or_equal' => 'Không đặt lịch cho ngày quá khứ. Ngày sớm nhất = hôm nay.',
+            'newBookingSbHoTroId.different' => 'Nhân viên hỗ trợ phải khác bác sĩ chính.',
             'newBookingTime.required' => 'Chọn khung giờ — không được để trống, sbooking cần khung giờ để check slot.',
         ]);
         // Đợt C.3.d (2026-08-25): DV 41 combo — validate variant YHPĐ (bỏ qua yêu cầu phòng).
@@ -371,13 +375,15 @@ new class extends Component
             return;
         }
         // 2026-08-05: CV auto lấy từ UPS Sale list (pickGreet round-robin bucket A→B→C→OFF).
-        // Số CV = số slot user thêm. UPS list rỗng → block; wrap-around khi all busy đã có trong pickGreet.
+        // Ngày hẹn chưa chốt UPS list → vẫn cho đặt, để trống người tiếp đón ("Chưa chốt người tiếp đón");
+        //   sau khi sbooking duyệt + chốt UPS ngày đó thì BookingGreeterAssigner chia.
         // 2026-08-18: SA/BA/MKT_BR — CV chính = owner (creator), KHÔNG auto UPS.
         //   Rule "người tạo = tele + tiếp đón". Slot 2+ (nếu user thêm) mới auto UPS làm hỗ trợ.
         // 2026-08-19: dùng helper thay hard-list để tránh drift — bao gồm HL (Hotline: người nhập = sale).
         $isSelfOwnedSrc = Lead::isSelfOwnedSource($this->lead->source_group);
         $slotCount = max(1, count($this->newBookingConsultantIds));
         $pickedCvIds = [];
+        $pickFromUps = null; // [facility_pool_unit_id, số người] — bốc sau khi qua hết kiểm tra, để đặt hụt không mất lượt UPS.
 
         if ($isSelfOwnedSrc && $this->lead->owner_id) {
             // Slot 1 = owner (creator). Slot 2+ vẫn auto UPS (nếu user thêm slot).
@@ -397,24 +403,9 @@ new class extends Component
                 // Nếu UPS không có sale hỗ trợ → chỉ có mỗi owner, không block.
             }
         } else {
-            $poolFac = $this->trucPageFacility();
-            if (! $poolFac) {
-                session()->flash('cf_error', $this->isAdminLongevity()
-                    ? 'Chọn "Cơ sở UPS (admin)" ở đầu khối Ghi nhận booking trước khi lưu.'
-                    : 'Không xác định được cơ sở UPS của bạn — liên hệ Admin kiểm tra phân quyền (org_pool_map).');
-                return;
-            }
-            $ups = app(\App\Services\Ups\UpsDispatcher::class);
-            for ($i = 0; $i < $slotCount; $i++) {
-                $picked = $ups->pickGreet($poolFac->id);
-                if (! $picked) {
-                    session()->flash('cf_error', 'Chưa có UPS list Sale hôm nay ở cơ sở "'.$poolFac->name.'" — không tạo được booking. Liên hệ Admin BO chốt UPS list trước.');
-                    return;
-                }
-                $pickedCvIds[] = $picked->id;
-            }
+            $poolFac = $this->confirmedGreetFacility();
+            if ($poolFac) $pickFromUps = [$poolFac->id, $slotCount];
         }
-        $this->newBookingConsultantIds = $pickedCvIds;
         // Combine date + time thành scheduled_at + parse end time + khung_gio_id.
         // 2026-08-03 fix bug #2: newBookingTime từ dropdown mã hoá "kg_id|start|end" (start/end HH:mm).
         // Legacy fallback: "HH:mm" hoặc "HH:mm-HH:mm" (không có kg_id).
@@ -503,11 +494,12 @@ new class extends Component
 
         // 2026-08-19 — preflight check với sbooking TRƯỚC khi tạo BookingLog (chống lỗi
         //   "BS trùng lịch" / "phòng full" chỉ hiện sau khi sync fail). Fail → block ngay.
+        $sbookingDown = false;
         try {
             $pfToken = config('services.booking.api_token');
             $pfBase  = rtrim(config('services.booking.api_url') ?: '', '/');
-            if ($pfToken && $pfBase && $this->newBookingSbBacSiId && $sbDichVuId && $sbKhungGioId) {
-                $pfResp = \Illuminate\Support\Facades\Http::withToken($pfToken)->timeout(8)->acceptJson()
+            if ($pfToken && $pfBase && $this->newBookingRoomId) {
+                $pfResp = \Illuminate\Support\Facades\Http::withToken($pfToken)->connectTimeout(3)->timeout(5)->acceptJson()
                     ->post($pfBase . '/bookings/preflight', [
                         'co_so_id'      => $sbCoSoResolved,
                         'ngay_dat'      => $this->newBookingDate,
@@ -515,18 +507,32 @@ new class extends Component
                         'gio_ket_thuc'  => $scheduledEndAt ? substr($scheduledEndAt, 11, 8) : null,
                         'dich_vu_id'    => $sbDichVuId,
                         'bac_si_id'     => $this->newBookingSbBacSiId,
+                        'ho_tro_id'     => $this->newBookingSbHoTroId,
                         'phong_id'      => $this->newBookingRoomId,
                         'khung_gio_id'  => $sbKhungGioId,
                     ]);
-                if (! $pfResp->successful()) {
+                // Chỉ chặn khi sbooking thật sự từ chối; sbooking lỗi tạm thì vẫn lưu, có thử lại.
+                if (in_array($pfResp->status(), [409, 422], true)) {
                     $msg = $pfResp->json('message') ?: 'Sbooking từ chối booking (mã ' . $pfResp->status() . ').';
                     $this->addError('newBookingTime', $msg);
                     return;
                 }
             }
         } catch (\Throwable $e) {
-            // Preflight network fail → cho phép tạo local, sync sẽ báo sau (không block bởi lỗi hạ tầng).
+            // Preflight network fail → vẫn lưu local, cron gửi sang sbooking sau (không block bởi lỗi hạ tầng).
+            $sbookingDown = true;
         }
+
+        if ($pickFromUps) {
+            [$upsFacilityId, $need] = $pickFromUps;
+            $ups = app(\App\Services\Ups\UpsDispatcher::class);
+            for ($i = 0; $i < $need; $i++) {
+                $picked = $ups->pickGreet($upsFacilityId, $this->newBookingDate);
+                if (! $picked || in_array($picked->id, $pickedCvIds, true)) break;
+                $pickedCvIds[] = $picked->id;
+            }
+        }
+        $this->newBookingConsultantIds = $pickedCvIds;
 
         // ═══════════════════════════════════════════════════════════════════
         // Đợt C.3.d (2026-08-25): DV 41 combo branch
@@ -625,11 +631,11 @@ new class extends Component
         if ($bl->status === BookingLog::STATUS_DA_XAC_NHAN && ! empty($cvIds) && ! $this->lead->fresh()->owner_id) {
             $this->assignToSale((int) $cvIds[0], 1);
         }
-        // 2026-08-28: push sbooking bất đồng bộ qua queue để tránh Apache Windows deadlock
-        // (Livewire request giữ worker + Http::post sbooking cùng Apache → 30s timeout).
-        // Yêu cầu queue worker chạy nền: `php artisan queue:work`.
-        $bl->update(['sync_status' => 'pending']);
-        \App\Jobs\PushBookingLogJob::dispatch($bl->id);
+        // Đẩy sbooking ngay để sale biết kết quả thật. Bước kiểm tra phòng vừa không gọi được sbooking
+        // thì khỏi bắt sale chờ thêm lần nữa, để cron gửi lại.
+        if ($sbookingDown) $bl->update(['sync_status' => 'pending']);
+        else app(SbookingClient::class)->pushOrRetryLater($bl);
+        $bl->refresh();
         $this->reset([
             'newBookingType', 'newBookingScheduledAt', 'newBookingDate', 'newBookingTime',
             'newBookingFacilityId', 'newBookingRoomId', 'newBookingSbBacSiId', 'newBookingSbHoTroId', 'newBookingDoctorId',
@@ -668,14 +674,16 @@ new class extends Component
         $this->activePhase = min((int) $this->lead->phase, 4);
         $this->bookingStatus = $this->lead->booking_status ?? 'not_booked';
 
-        $this->dispatch('scrm-swal',
-            title: 'Đã tạo booking',
-            text: $bookingClosed
-                ? 'Booking đã ghi và đồng bộ. Phase 3 (Booking thăm khám) tự động đóng.'
-                : 'Booking đã ghi và đồng bộ.',
-            icon: 'success',
-        );
-        session()->flash('cf_ok', 'Đã ghi booking mới. Đã đồng bộ trạng thái.');
+        [$title, $text, $icon] = match ($bl->sync_status) {
+            'synced' => ['Đã tạo booking', 'Sbooking đã nhận: ' . ($bl->sbooking_booking_ma ?: '#' . $bl->sbooking_booking_id) . ', đang chờ duyệt.', 'success'],
+            'pending' => ['Sbooking chưa nhận booking', 'Booking đã lưu nhưng chưa gửi được sang sbooking. Hệ thống sẽ tự gửi lại, theo dõi trạng thái ở thẻ booking.', 'warning'],
+            default => ['Sbooking không nhận booking', 'Booking đã lưu nhưng bị từ chối: ' . $bl->sync_error, 'error'],
+        };
+        $greeterLabel = $bl->load('consultants')->greeterLabel();
+        if ($greeterLabel) $text .= ' ' . $greeterLabel . '.';
+        if ($bookingClosed) $text .= ' Phase 3 (Booking thăm khám) tự động đóng.';
+        $this->dispatch('scrm-swal', title: $title, text: $text, icon: $icon);
+        session()->flash($icon === 'success' ? 'cf_ok' : 'cf_error', $title . '. ' . $text);
     }
 
     /**
@@ -709,12 +717,12 @@ new class extends Component
         ]);
 
         // Push sang sbooking nếu booking đã sync.
-        if ($bl->sbooking_booking_id) {
-            app(SbookingClient::class)->pushComment($bl->fresh(), $content, $user->id, $user->name);
-        }
+        $sent = ! $bl->sbooking_booking_id
+            || app(SbookingClient::class)->pushComment($bl->fresh(), $content, $user->id, $user->name);
 
         $this->newCommentContent = '';
-        session()->flash('cf_ok', 'Đã gửi bình luận.');
+        session()->flash($sent ? 'cf_ok' : 'cf_warn', $sent ? 'Đã gửi bình luận.'
+            : 'Đã lưu bình luận trên CRM nhưng sbooking chưa nhận được.');
     }
 
     public array $editingBookingNotes = []; // booking_log_id => note text
@@ -771,7 +779,14 @@ new class extends Component
             return;
         }
         $this->cancelReschedule();
-        session()->flash('cf_ok', "Đã hẹn lại — booking mới #{$res['new_id']} đã push sbooking, chờ admin duyệt.");
+        $new = $res['new'];
+        [$title, $text, $icon] = match ($new->sync_status) {
+            'synced' => ['Đã hẹn lại', 'Sbooking đã nhận lịch mới: ' . ($new->sbooking_booking_ma ?: '#' . $new->sbooking_booking_id) . ', đang chờ duyệt.', 'success'],
+            'pending' => ['Sbooking chưa nhận lịch mới', 'Lịch đã đổi trên CRM nhưng chưa gửi được sang sbooking. Hệ thống sẽ tự gửi lại.', 'warning'],
+            default => ['Sbooking không nhận lịch mới', 'Lịch cũ đã hủy, lịch mới bị từ chối: ' . $new->sync_error, 'error'],
+        };
+        $this->dispatch('scrm-swal', title: $title, text: $text, icon: $icon);
+        session()->flash($icon === 'success' ? 'cf_ok' : 'cf_error', $title . '. ' . $text);
     }
 
     public function startEditBookingNote(int $bookingLogId): void
@@ -801,9 +816,12 @@ new class extends Component
 
         if ($bl->sbooking_booking_id) {
             $ok = app(SbookingClient::class)->pushBookingUpdate($bl->fresh());
-            session()->flash($ok ? 'cf_ok' : 'cf_warn',
-                $ok ? 'Đã lưu ghi chú và đồng bộ sang sbooking.'
-                    : 'Lưu ghi chú OK nhưng đồng bộ sbooking lỗi: ' . $bl->fresh()->sync_error);
+            $bl->refresh();
+            session()->flash($ok ? 'cf_ok' : 'cf_warn', match (true) {
+                $ok => 'Đã lưu ghi chú và đồng bộ sang sbooking.',
+                $bl->hasUnsentChanges() => 'Đã lưu ghi chú nhưng chưa gửi được sang sbooking. Hệ thống sẽ tự gửi lại.',
+                default => 'Lưu ghi chú OK nhưng đồng bộ sbooking lỗi: ' . $bl->sync_error,
+            });
         } else {
             session()->flash('cf_ok', 'Đã lưu ghi chú (chưa sync sbooking vì chưa có ma_booking).');
         }
@@ -987,18 +1005,19 @@ new class extends Component
             $q->where('duoc_dat_tu_van', true);
         } elseif ($this->newBookingType === 'kham_ls') {
             $q->where('kieu_phong', 'phong_kham');
-        } elseif ($this->newBookingType === 'dich_vu') {
-            $q->where('kieu_phong', 'phong_dich_vu');
         }
 
-        if ($this->newBookingServiceId) {
-            $mappedPhongIds = \Illuminate\Support\Facades\DB::table('sb_dich_vu_phong')
+        $mappedPhongIds = $this->newBookingServiceId
+            ? \Illuminate\Support\Facades\DB::table('sb_dich_vu_phong')
                 ->where('sbooking_dich_vu_id', $this->newBookingServiceId)
                 ->pluck('sbooking_phong_id')
-                ->all();
-            if (! empty($mappedPhongIds)) {
-                $q->whereIn('sbooking_id', $mappedPhongIds);
-            }
+                ->all()
+            : [];
+        if ($mappedPhongIds) {
+            // Admin đã gán phòng cho dịch vụ thì theo đúng phòng đó, kể cả phòng khám (VD TrueAge làm ở Phòng Xét nghiệm).
+            $q->whereIn('sbooking_id', $mappedPhongIds);
+        } elseif ($this->newBookingType === 'dich_vu') {
+            $q->where('kieu_phong', 'phong_dich_vu');
         }
 
         $this->availableRooms = $q->orderBy('ten')
@@ -1051,6 +1070,7 @@ new class extends Component
     private function loadSlotsAndStatus(): void
     {
         $this->availableSlots = [];
+        $this->slotsLoadFailed = false;
         $this->roomStatus = null;
         if (! $this->newBookingRoomId) return;
 
@@ -1080,11 +1100,23 @@ new class extends Component
                 ->get($baseUrl . '/sync/khung-gio', $query);
             if ($r->successful()) {
                 $this->availableSlots = $r->json('slots') ?? [];
+            } else {
+                $this->slotsLoadFailed = true;
             }
         } catch (\Throwable $e) {
-            // Silent
+            $this->slotsLoadFailed = true;
         }
+        $this->clearStaleTime();
         $this->refreshRoomStatus();
+    }
+
+    /** Đổi phòng/dịch vụ/ngày: giờ đã chọn trước đó không còn trống ở lựa chọn mới thì bỏ chọn, tránh gửi giờ (và khung) của phòng cũ. */
+    private function clearStaleTime(): void
+    {
+        if (! $this->newBookingTime) return;
+        $start = substr_count($this->newBookingTime, '|') === 2 ? explode('|', $this->newBookingTime)[1] : substr($this->newBookingTime, 0, 5);
+        $slot = collect($this->availableSlots)->first(fn ($s) => $s['gio_bat_dau'] === $start && ! ($s['full'] ?? false));
+        $this->newBookingTime = $slot ? "{$slot['id']}|{$slot['gio_bat_dau']}|{$slot['gio_ket_thuc']}" : '';
     }
 
     /**
@@ -1098,7 +1130,7 @@ new class extends Component
         $ngay = $this->newBookingDate;
         // newBookingTime có thể là "kg_id|start|end" (mới) hoặc "HH:mm" (legacy) — tách start.
         $tm = $this->newBookingTime;
-        $gio = substr_count($tm, '|') === 2 ? explode('|', $tm)[1] : $tm;
+        [$gio, $gioKetThuc] = substr_count($tm, '|') === 2 ? array_slice(explode('|', $tm), 1) : [$tm, null];
 
         $sbCoSoId = $this->resolveSbCoSoId((int) $this->newBookingFacilityId);
         if (! $sbCoSoId) return;
@@ -1107,7 +1139,7 @@ new class extends Component
         $baseUrl = rtrim(config('services.booking.api_url') ?: '', '/');
         try {
             $r = \Illuminate\Support\Facades\Http::withToken($token)->timeout(6)->acceptJson()
-                ->get($baseUrl . '/sync/phong', ['co_so_id' => $sbCoSoId, 'ngay' => $ngay, 'gio' => $gio]);
+                ->get($baseUrl . '/sync/phong', array_filter(['co_so_id' => $sbCoSoId, 'ngay' => $ngay, 'gio' => $gio, 'gio_ket_thuc' => $gioKetThuc]));
             if (! $r->successful()) return;
             foreach ($r->json('data') ?? [] as $room) {
                 if ((int) ($room['id'] ?? 0) === (int) $this->newBookingRoomId) {
@@ -1304,7 +1336,7 @@ new class extends Component
         foreach ($rows as $b) {
             $scheduledAt = null;
             if (! empty($b['ngay_dat'])) {
-                $ngay = substr((string) $b['ngay_dat'], 0, 10);
+                $ngay = \App\Services\SbookingPuller::localDate($b['ngay_dat']);
                 $gio = ! empty($b['gio_thuc_hien']) ? substr((string) $b['gio_thuc_hien'], 0, 8) : '00:00:00';
                 $scheduledAt = $ngay . ' ' . $gio;
             }
@@ -1625,6 +1657,21 @@ new class extends Component
             })->get();
 
         return $facilities->count() === 1 ? $facilities->first() : null;
+    }
+
+    /** Cơ sở UPS dùng để chọn người tiếp đón khi đặt lịch: cơ sở của người đặt, không rõ thì cơ sở của lead. */
+    private function greetFacility(): ?\App\Models\PoolUnit
+    {
+        return $this->trucPageFacility() ?? $this->resolveLeadFacility();
+    }
+
+    /** greetFacility() nếu ngày hẹn đang chọn đã chốt UPS list, ngược lại null. */
+    private function confirmedGreetFacility(): ?\App\Models\PoolUnit
+    {
+        $fac = $this->greetFacility();
+        $date = $this->newBookingDate ?: now()->toDateString();
+
+        return $fac && \App\Models\UpsDailyConfirm::isConfirmed($fac->id, $date) ? $fac : null;
     }
 
     /** 2026-08-10: Gate cho admin master account (không map cơ sở qua assignment). */
@@ -2658,16 +2705,12 @@ new class extends Component
             //   Chọn cơ sở UPS = cơ sở của user thao tác (assignment → org_pool_map → PoolUnit facility).
             //   Sale ở HN → dùng cơ sở HN. Note: hiện chưa map scrm.facilities.id → pool_units.id
             //   (khác cây, cần bảng map riêng). Nếu sau này 1 sale thao tác nhiều cơ sở, add dropdown chọn.
-            // 2026-09-07: ưu tiên facility của LEAD (pool_unit_id → facility, hoặc
-            //   org_unit_id → org path → org_pool_map → facility). Lead cũ có
-            //   pool_unit_id=NULL nhưng vẫn có org_unit_id — path lookup xử lý được.
-            //   Fallback cuối: trucPageFacility (khi user có 1 facility scope).
+            // Cùng cơ sở + cùng điều kiện "đã chốt UPS ngày hẹn" với lúc lưu, để preview khớp người được chọn thật.
             'cvPreview' => (function () {
-                $fac = $this->resolveLeadFacility();
-                if (! $fac) $fac = $this->trucPageFacility();
+                $fac = $this->confirmedGreetFacility();
                 return $fac ? $this->previewNextGreets($fac->id, count($this->newBookingConsultantIds)) : [];
             })(),
-            'cvPoolFacilityName' => ($this->resolveLeadFacility() ?? $this->trucPageFacility())?->name,
+            'cvPoolFacilityName' => $this->greetFacility()?->name,
             'staffTree' => $staffTree,
             'allStaff' => $allStaff,
             'serviceTree' => $serviceTree = Service::whereNull('parent_id')->where('active', true)
@@ -3556,7 +3599,7 @@ new class extends Component
                                  class="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-96 max-w-md bg-white border border-gold-200 rounded-lg shadow-xl z-30 max-h-[500px] overflow-auto">
                                 @php
                                     $__upsAtts = $cvPoolFacilityName ? \App\Models\DailyAttendance::with('user')
-                                        ->where('facility_pool_unit_id', ($this->trucPageFacility()?->id ?? 0))
+                                        ->where('facility_pool_unit_id', ($this->greetFacility()?->id ?? 0))
                                         ->whereDate('work_date', now()->toDateString())
                                         ->whereIn('list_bucket', \App\Services\Ups\UpsDispatcher::BUCKET_ORDER_GREET)
                                         ->orderByRaw("FIELD(list_bucket, 'A','B','C','OFF')")
@@ -3567,7 +3610,7 @@ new class extends Component
                                     <div class="text-[10px] text-gold-700">{{ $__upsAtts->count() }} sale · Auto-refresh 5s</div>
                                 </div>
                                 @if ($__upsAtts->isEmpty())
-                                    <div class="px-3 py-6 text-center text-xs text-red-600">⚠️ Chưa có UPS list Sale — không tạo được booking. Liên hệ Admin BO.</div>
+                                    <div class="px-3 py-6 text-center text-xs text-red-600">Hôm nay chưa có UPS list Sale. Vẫn đặt lịch được, sale tiếp đón sẽ chia sau khi chốt UPS.</div>
                                 @else
                                     <ul class="divide-y divide-gold-50">
                                         @foreach ($__upsAtts as $__a)
@@ -3647,7 +3690,8 @@ new class extends Component
                             $slotHint = ! $newBookingRoomId ? 'Chọn phòng trước'
                                 : (! $newBookingServiceId ? 'Chọn dịch vụ để load giờ'
                                     : (! $newBookingDate ? 'Chọn ngày trước'
-                                        : ($hasSlots ? count($availableSlots) . ' khung giờ trong ngày để chọn' : 'Không có khung giờ phù hợp cho lựa chọn này')));
+                                        : ($slotsLoadFailed ? 'Chưa tải được giờ trống từ sbooking — chọn lại phòng hoặc ngày để thử lại'
+                                            : ($hasSlots ? collect($availableSlots)->where('full', false)->count() . '/' . count($availableSlots) . ' khung giờ còn trống' : 'Không có khung giờ phù hợp cho lựa chọn này'))));
                         @endphp
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                             {{-- Cột 1: Địa điểm — Cơ sở → Phòng → Bác sĩ --}}
@@ -3802,7 +3846,7 @@ new class extends Component
                                                 $__shortForDv = $__dvPhutSelected > 0 && $__slotPhut > 0 && $__slotPhut < $__dvPhutSelected;
                                             @endphp
                                             <option value="{{ ($slot['id'] ?? '') . '|' . ($slot['gio_bat_dau'] ?? '') . '|' . ($slot['gio_ket_thuc'] ?? '') }}" @if(($slot['full'] ?? false) || $__shortForDv) disabled @endif>
-                                                {{ $slot['label'] ?? ($slot['gio_bat_dau'] ?? '') }}@if($__slotPhut) · {{ $__slotPhut }} phút @endif{{ ($slot['full'] ?? false) ? ' (đầy)' : '' }}@if($__shortForDv) ⚠️ ngắn hơn DV ({{ $__dvPhutSelected }}') @endif
+                                                {{ $slot['label'] ?? ($slot['gio_bat_dau'] ?? '') }}@if($__slotPhut) · {{ $__slotPhut }} phút @endif{{ ($slot['nghi'] ?? false) ? ' (nghỉ)' : (($slot['full'] ?? false) ? ' (đầy)' : '') }}@if($__shortForDv) ⚠️ ngắn hơn DV ({{ $__dvPhutSelected }}') @endif
                                             </option>
                                         @endforeach
                                     </select>
@@ -3838,8 +3882,8 @@ new class extends Component
                                 @endif
                             </div>
                             @if (empty($cvPreview))
-                                <div class="text-xs bg-red-50 border border-red-300 text-red-800 rounded px-3 py-2">
-                                    ⚠️ Chưa có UPS list Sale hôm nay cho cơ sở này — <b>không tạo được booking</b>. Liên hệ <b>Admin BO</b> để chốt UPS list trước.
+                                <div class="text-xs bg-amber-50 border border-amber-300 text-amber-900 rounded px-3 py-2">
+                                    <b>Chưa chốt người tiếp đón.</b> Ngày này chưa chốt UPS list, vẫn đặt lịch được. Sale tiếp đón được chia sau khi lịch được duyệt và cơ sở chốt UPS.
                                 </div>
                             @else
                                 @foreach ($newBookingConsultantIds as $cvIdx => $cvVal)
@@ -3892,7 +3936,7 @@ new class extends Component
                             </div>
                         @endif
                         <div class="flex justify-end">
-                            <button type="button" wire:click="addBookingLog" class="text-sm bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-1.5 rounded">+ Tạo booking</button>
+                            <button type="button" wire:click="addBookingLog" wire:loading.attr="disabled" wire:target="addBookingLog" class="text-sm bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold px-4 py-1.5 rounded">+ Tạo booking</button>
                         </div>
                     </div>
                 @else
@@ -4010,6 +4054,8 @@ new class extends Component
                                     <span>🧑‍💼 CV:
                                         @if ($bl->consultants->isNotEmpty())
                                             <b>{{ $bl->consultants->pluck('name')->implode(', ') }}</b>
+                                        @elseif ($bl->greeterLabel())
+                                            <span class="bg-amber-100 text-amber-800 font-semibold px-1.5 py-0.5 rounded">{{ $bl->greeterLabel() }}</span>
                                         @else
                                             <span class="italic text-ink/40">—</span>
                                         @endif
@@ -4095,7 +4141,10 @@ new class extends Component
                                         </button>
                                     </div>
                                 @elseif ($bl->sync_status === 'pending')
-                                    <div class="text-xs text-amber-700">⏳ Đang đồng bộ sbooking…</div>
+                                    <div class="text-xs text-amber-700">⏳ Chưa gửi được sang sbooking, hệ thống đang tự gửi lại</div>
+                                @endif
+                                @if ($bl->hasUnsentChanges())
+                                    <div class="text-xs text-amber-700">⏳ Thay đổi mới nhất chưa gửi được sang sbooking, hệ thống đang tự gửi lại</div>
                                 @endif
                             </div>
                         @endforeach
@@ -4876,6 +4925,8 @@ new class extends Component
                                             <span class="text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 px-2 py-0.5 rounded ml-1">#{{ $__cv->pivot->position }} {{ $__cv->name }}</span>
                                         @endforeach
                                     </div>
+                                @elseif ($__latestBl->greeterLabel())
+                                    <div class="md:col-span-2"><span class="text-ink/50 text-xs">Chuyên viên tư vấn:</span> <span class="text-xs bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded ml-1">{{ $__latestBl->greeterLabel() }}</span></div>
                                 @endif
                                 @if ($__latestBl->so_lieu_trinh || $__latestBl->so_luong_lo || $__latestBl->dung_tich_lo)
                                     <div><span class="text-ink/50 text-xs">Liệu trình:</span> <b>{{ $__latestBl->so_lieu_trinh ?: '—' }}</b></div>
@@ -5083,6 +5134,26 @@ new class extends Component
     </div>
 
     {{-- Sidebar comment fixed cũ đã move lên header 50/50 — 2026-08-02. --}}
+
+    {{-- Popup chờ sbooking (tối đa khoảng 15 giây). Một request không báo được % thật nên thanh chạy
+         chậm dần theo thời gian và dừng ở 95%; chỉ biến mất khi có kết quả. --}}
+    <div wire:loading.delay.flex wire:target="addBookingLog, confirmReschedule" role="alertdialog" aria-live="assertive" aria-busy="true"
+         class="fixed inset-0 z-[70] items-center justify-center bg-black/50 p-4" style="display:none">
+        <div class="bg-white rounded-lg shadow-2xl w-full max-w-sm p-6 text-center space-y-4">
+            <div class="text-base font-bold text-ink">Đang kiểm tra slot trống và đặt lịch</div>
+            <div class="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                <div class="booking-progress h-full rounded-full bg-indigo-600"></div>
+            </div>
+            <div class="text-xs text-ink/60">Thường mất vài giây. Đừng đóng trang hoặc bấm lại.</div>
+            <div class="booking-progress-slow text-xs font-semibold text-amber-700">Sbooking phản hồi chậm, đang chờ thêm…</div>
+        </div>
+        <style>
+            @keyframes booking-progress { from { width: 0 } 40% { width: 60% } to { width: 95% } }
+            @keyframes booking-progress-slow { to { opacity: 1 } }
+            .booking-progress { animation: booking-progress 12s ease-out forwards }
+            .booking-progress-slow { opacity: 0; animation: booking-progress-slow .3s 6s forwards }
+        </style>
+    </div>
 
     {{-- 2026-10-09: Modal "Hẹn lại" — overlay full screen khi reschedBlId != null. --}}
     @if ($reschedBlId)

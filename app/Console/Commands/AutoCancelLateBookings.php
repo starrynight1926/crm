@@ -6,6 +6,7 @@ use App\Models\BookingLog;
 use App\Models\Lead;
 use App\Models\LeadStatusLog;
 use App\Services\SbookingClient;
+use App\Services\SbookingPuller;
 use Illuminate\Console\Command;
 
 /**
@@ -14,65 +15,33 @@ use Illuminate\Console\Command;
  * Rule: booking scheduled_at + 30 phút < now VÀ khách chưa được báo "đã tới"
  *       (sync_status != 'checkedin', 'done', 'canceled') → mark canceled.
  *
- * Phase 6.29 fix (2026-12-24) — bug: khách đã bấm "Khách đã tới" trên sbooking
- * nhưng CRM vẫn auto-hủy do webhook sbooking→CRM đến trễ. Race condition cũ
- * chỉ 15 phút grace + không verify. Giờ:
- *   1) Grace mở rộng 15' → 30' (giảm tần suất race).
- *   2) Trước khi hủy, HTTP GET /bookings/{id} để check trang_thai_khach bên sbooking.
- *      Nếu sbooking đã có da_toi / toi_tre / da_xong → sync CRM, KHÔNG hủy.
+ * Tin "khách đã tới" từ sbooking có thể bị mất, nên với booking đã đồng bộ chỉ hủy khi bookings:sync
+ * vừa kéo được dữ liệu mới. Grace 30 phút.
  */
 class AutoCancelLateBookings extends Command
 {
     protected $signature = 'bookings:auto-cancel-late';
 
-    protected $description = 'Hủy booking khi khách trễ quá 30 phút mà chưa được báo tới (verify qua sbooking trước).';
+    protected $description = 'Hủy booking khi khách trễ quá 30 phút mà chưa được báo tới (chỉ khi vừa kéo được dữ liệu sbooking).';
 
     public function handle(SbookingClient $sb): int
     {
         $deadline = now()->subMinutes(30);
         $cancelled = 0;
-        $rescued = 0;
+        $sbookingDown = false;
+        // Tin check-in từ sbooking có thể bị mất; bookings:sync chạy ngay trước lệnh này để kéo bù.
+        // Không kéo được thì không đủ căn cứ, chưa hủy booking đã có bên sbooking.
+        $fresh = SbookingPuller::isFresh();
+        if (! $fresh) $this->warn('Chưa có dữ liệu mới từ sbooking, bỏ qua các booking đã đồng bộ.');
 
         BookingLog::query()
             ->where('status', BookingLog::STATUS_DA_XAC_NHAN)
             ->whereNotIn('sync_status', ['checkedin', 'done', 'canceled'])
             ->whereNotNull('scheduled_at')
             ->where('scheduled_at', '<=', $deadline)
-            ->chunkById(100, function ($logs) use (&$cancelled, &$rescued, $sb) {
+            ->when(! $fresh, fn ($q) => $q->whereNull('sbooking_booking_id'))
+            ->chunkById(100, function ($logs) use (&$cancelled, &$sbookingDown, $sb) {
                 foreach ($logs as $bl) {
-                    // Phase 6.29 fix — nếu đã sync với sbooking, verify state bên đó trước khi hủy.
-                    if ($bl->sbooking_booking_id) {
-                        $remote = $sb->fetchOne((int) $bl->sbooking_booking_id);
-                        if ($remote) {
-                            $rk = $remote['trang_thai_khach'] ?? null;
-                            $rt = $remote['trang_thai'] ?? null;
-                            // Khách đã tới / trễ / đã xong bên sbooking → sync CRM, skip cancel.
-                            if (in_array($rk, ['da_toi', 'toi_tre'], true) || $rt === 'da_xong') {
-                                $newSync = $rt === 'da_xong' ? 'done' : 'checkedin';
-                                $bl->update([
-                                    'sync_status' => $newSync,
-                                    'sync_error' => null,
-                                    'synced_at' => now(),
-                                ]);
-                                $rescued++;
-                                continue;
-                            }
-                            // Sbooking đã hủy → chỉ mirror state, không push ngược.
-                            if ($rk === 'huy' || in_array($rt, ['huy', 'tu_choi'], true)) {
-                                $bl->update([
-                                    'status' => BookingLog::STATUS_HUY_DOI_LICH,
-                                    'sync_status' => 'canceled',
-                                    'sync_error' => 'Sbooking đã hủy.',
-                                    'synced_at' => now(),
-                                ]);
-                                Lead::where('id', $bl->lead_id)->update(['booking_status' => Lead::BOOKING_KHACH_HUY]);
-                                $cancelled++;
-                                continue;
-                            }
-                        }
-                    }
-
-                    // Không có sbooking_booking_id hoặc verify trả về chưa check-in → auto-hủy như cũ.
                     $bl->update([
                         'status' => BookingLog::STATUS_HUY_DOI_LICH,
                         'sync_status' => 'canceled',
@@ -93,14 +62,18 @@ class AutoCancelLateBookings extends Command
 
                     // Push canceled status sang sbooking để đồng bộ 2 chiều.
                     if ($bl->sbooking_booking_id) {
-                        try { $sb->pushBookingUpdate($bl); } catch (\Throwable $e) { /* log silently */ }
+                        if ($sbookingDown) {
+                            $bl->update(['synced_at' => null]); // để bookings:sync gửi lại
+                        } elseif (! $sb->pushBookingUpdate($bl)) {
+                            $sbookingDown = $sb->lastFailureRetryable();
+                        }
                     }
 
                     $cancelled++;
                 }
             });
 
-        $this->info("Auto-hủy {$cancelled} booking trễ. Rescued {$rescued} booking đã check-in bên sbooking.");
+        $this->info("Auto-hủy {$cancelled} booking trễ.");
         return self::SUCCESS;
     }
 }

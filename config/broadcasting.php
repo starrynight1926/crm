@@ -42,7 +42,9 @@ return [
                 'useTLS' => env('REVERB_SCHEME', 'https') === 'https',
             ],
             'client_options' => [
-                // Guzzle client options: https://docs.guzzlephp.org/en/stable/request-options.html
+                // Phát ngay trong request của user nên không được chờ lâu khi server realtime lỗi.
+                'connect_timeout' => 2,
+                'timeout' => 3,
             ],
         ],
 

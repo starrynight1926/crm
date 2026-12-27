@@ -52,7 +52,15 @@ class WebhookController extends Controller
             'created_at' => now(),
         ]);
 
-        ProcessRawLead::dispatch($raw->id);
+        // Host không có worker thường trực: xử lý ngay sau khi trả response, lỗi mới để cron thử lại.
+        app()->terminating(function () use ($raw) {
+            try {
+                ProcessRawLead::dispatchSync($raw->id);
+            } catch (\Throwable $e) {
+                report($e);
+                ProcessRawLead::dispatch($raw->id);
+            }
+        });
 
         IngestLog::create([
             'source_type' => RawLead::SOURCE_WEBHOOK,

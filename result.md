@@ -2,6 +2,76 @@
 
 > Làm xong phase nào ghi vào đây: ngày hoàn thành, việc đã làm, việc dời lại/chưa xong, ghi chú & quyết định phát sinh. Mẫu bên dưới.
 
+## 2026-12-27 — Sửa cách tính phòng còn chỗ và giờ trống 🟢
+
+**Bối cảnh**: user nghi số phòng + giờ trống sai. Đúng: sbooking có 4 cách đếm khác nhau, API cho CRM chỉ đếm booking trùng đúng giờ bắt đầu. Giờ dồn về `App\Services\PhongTrong` bên sbooking (xem `result.md` bên đó). Không có migration.
+
+### Sửa phía CRM (lead-form)
+- Đổi phòng/ngày/dịch vụ mà giờ đang chọn không còn trống thì bỏ chọn. Trước đây form vẫn giữ và gửi giờ, mã khung của lựa chọn cũ.
+- Sbooking lỗi thì báo "Chưa tải được giờ trống", không báo nhầm "Không có khung giờ phù hợp".
+- Dịch vụ đã gán phòng thì hiện đúng phòng đó, kể cả phòng khám. Trước đây TrueAge ở ĐN/HCM không có phòng nào để chọn.
+- Hiện số giờ còn trống, và "(nghỉ)" khi phòng/cơ sở nghỉ.
+
+### User chốt: phòng và bác sĩ giữ khác nhau
+- Phòng giữ theo số phút dịch vụ (Khám Nội 30'), bác sĩ vẫn tính 5 phút khám lâm sàng. Giờ kết thúc lưu trên lịch là giờ của bác sĩ, nên Khám Nội 09:30 vẫn lưu 09:35 dù phòng giữ tới 10:00. CRM không đổi code, sbooking tính lúc đếm chỗ.
+
+### Test
+- CRM: 179 pass, 82 hỏng sẵn. Bấm thử đặt lịch trên bản sao DB.
+
+## 2026-12-27 — Đồng bộ booking không cần worker, cron 5 phút 🟢
+
+**Bối cảnh**: host không cho worker chạy liên tục. User chốt: thao tác phải đẩy ngay, cron chỉ để đồng bộ bù; nếu phải chờ thì có popup + thanh tiến trình. Không có migration.
+
+### Đã làm
+- **`bookings:sync`** (5 phút, thay `sb:reconcile-bookings` và `PushBookingLogJob`): gửi lại sửa/hủy rồi tới lịch mới bị lỗi mạng (trong 24 giờ, bản mới nhất), sau đó kéo booking vừa đổi bên sbooking.
+- **Tự hủy khách trễ** chỉ hủy booking đã đồng bộ khi vừa kéo được dữ liệu sbooking (≤10 phút). Bản cũ hỏi `GET /bookings/{id}`, API này không tồn tại nên không bảo vệ được gì.
+- **Popup "Đang kiểm tra slot trống và đặt lịch"** + thanh tiến trình cho tạo booking và hẹn lại. Thanh chạy theo thời gian ước lượng, không phải % thật.
+- **Hẹn lại**: gửi sbooking sau khi lưu xong, hủy cũ trước rồi tạo mới, báo theo kết quả thật.
+- **Lead landing page** xử lý ngay sau response. Event realtime phát ngay, timeout 3 giây.
+- **Đổi người tiếp đón**: sbooking đã có API, CRM cập nhật luôn sale trên lịch.
+- **Cron**: mỗi app một dòng `*/5` gọi `deploy/cron/run.sh`. Đã xóa `queue-drain.sh` và `deploy/supervisor/`.
+
+### Bug có sẵn, sửa kèm
+- Callback "khách đã tới" gọi hàm không tồn tại `Lead::isUpsBased()` (từ `a9ec291`, 04/09) → lỗi 500 và hoàn tác.
+- Booking "đã xong" bị ghi là "đã tới" nên sale không được nhả khỏi trạng thái bận.
+- Giờ, ghi chú, `changes` trong callback bị validate loại bỏ.
+- Nút "Đồng bộ Booking" kéo ngày về lùi 1 ngày do đọc nhầm UTC.
+- Mọi lý do hủy từ CRM bị sbooking ghi thành "Auto-hủy 15'".
+
+### Test
+- Cả bộ CRM: 176 pass, 82 hỏng, tất cả đều hỏng sẵn ở bản gốc. sbooking: 76 pass, 44 hỏng sẵn. `tests/Browser` cần Dusk, không chạy được ở cả bản gốc.
+- Bấm thử trên bản sao DB: sbooking chậm 7 giây, sập, sống lại, mất callback, duyệt. `run.sh` chạy thử với `flock` giả vì máy dev không có.
+
+### Lưu ý
+- Deploy sbooking trước, CRM sau, rồi **đổi cron trên cPanel** (`deploy/cron/README.md`).
+- Booking bị xóa hẳn bên sbooking không kéo bù được. Lỗi quá 24 giờ thì không tự gửi lại.
+- Import file, ads, backup chờ tối đa 5 phút.
+
+## 2026-12-27 — Đặt lịch khi chưa chốt UPS + chia sale vào lịch trống + sửa booking lỗi/miss/delay 🟢
+
+**Bối cảnh**: HCM không book được lên ĐN, booking hay lỗi/miss/delay. User yêu cầu thêm: cho đặt lịch cả ngày chưa chốt UPS list. Sửa ở cả CRM và sbooking, không có migration.
+
+### Đã làm
+- **Đặt lịch khi chưa chốt UPS**: lịch để trống người tiếp đón, hiện "Chưa chốt người tiếp đón". Duyệt xong thành "Chờ chia sale tiếp đón" (`BookingLog::greeterLabel()`).
+- **Chia sale vào lịch trống** (`BookingGreeterAssigner`): tự chạy khi bấm "Chốt UPS hôm nay", chạy lại bằng nút "Chia sale vào các lịch còn trống (N)". Ghi bên sbooking trước, được mới ghi CRM.
+- **Đẩy booking ngay khi lưu**: lỗi mạng/5xx/429 thì thử lại sau; bị từ chối thì báo failed kèm lý do. Gửi `chong_trung` để thử lại không tạo booking thứ hai.
+- **Form báo theo kết quả thật**, luôn kiểm tra phòng trước khi lưu, chặn bác sĩ chính trùng người hỗ trợ.
+- **`sales-today`**: trước luôn trả rỗng do tra nhầm cơ sở; nay tra đúng và chỉ trả khi cơ sở đã chốt UPS.
+- **Admin chọn sale lúc duyệt**: CRM nhận về qua `cv1_user_id`, chỉ điền khi lịch chưa có người tiếp đón.
+
+### Quyết định
+- Chỉ chia lịch hẹn **hôm nay**, theo cơ sở khách tới, vì UPS chốt theo từng ngày.
+- Lịch hẹn ngày khác không lấy sale của UPS hôm nay nữa.
+- Nguồn tự có (SA/BA/MKT_BR/HL) không qua UPS, giữ như cũ.
+
+### Test
+- `BookingGreeterTest` 13/13 pass. Cả bộ: 99 test hỏng, đúng 99 test hỏng sẵn trước khi sửa (setup trùng dữ liệu seed, thiếu bảng).
+- Bấm thử trên bản sao DB: đặt lịch → duyệt để trống → chốt UPS → lịch có sale ở cả hai bên.
+
+### Lưu ý / chưa làm
+- Deploy **sbooking trước**, rồi CRM (CRM gọi endpoint mới `PATCH /bookings/{id}/tiep-don`).
+- Sale chưa có `sbooking_user_id` bị bỏ qua khi chia. 137C chưa có UPS nên chưa tự chia được.
+
 ## 2026-12-24 — Phase 6.29 Luồng phụ trách + Search SĐT trùng + Audit edit ✅
 
 **Bối cảnh**: 1 khách khám nhiều lần, có nhiều sale tele/tiếp đón theo đợt. CM cơ sở cần chia thêm luồng mới (không đè luồng cũ). Mọi chỉnh sửa thông tin khách cần log để truy vết.
