@@ -231,6 +231,11 @@ class BookingEventHandler
                     }
                     break;
 
+                case 'ghim':
+                    BookingLog::where('sbooking_booking_id', $data['sbooking_booking_id'] ?? 0)->where('lead_id', $lead->id)
+                        ->update(['sbooking_ghim' => (bool) ($data['ghim'] ?? false)]);
+                    break;
+
                 case 'validation_error':
                     // Admin sbooking bấm Duyệt nhưng capacity/KTV check chặn → mark BookingLog failed
                     // để user SCRM thấy lỗi ngay trên card booking, tự sửa (đổi bác sĩ/khung giờ).
@@ -387,8 +392,8 @@ class BookingEventHandler
 
     protected function dispatchNotification(Lead $lead, array $data, ?string $bookingMa, ?int $actorId): void
     {
-        // Lỗi duyệt hiện ngay trên thẻ booking, không có mẫu thông báo riêng.
-        if ($data['type'] === 'validation_error') return;
+        // Lỗi duyệt hiện ngay trên thẻ booking, ghim chỉ để chặn tự hủy: không có mẫu thông báo riêng.
+        if (in_array($data['type'], ['validation_error', 'ghim'], true)) return;
 
         // 2026-09-04: type=status + trang_thai=tu_choi → notification riêng đỏ, đính kèm lý do.
         $isRejected = ($data['type'] ?? null) === 'status' && ($data['trang_thai'] ?? null) === 'tu_choi';

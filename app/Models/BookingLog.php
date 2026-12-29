@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
     'facility_id', 'sb_phong_id', 'doctor_id', 'sb_bac_si_id', 'sb_ho_tro_id', 'sb_dich_vu_id', 'sb_khung_gio_id', 'scheduled_end_at', 'service_id', 'note',
     'so_lieu_trinh', 'so_luong_lo', 'dung_tich_lo', 'ket_hop_medical',
     'co_tu_van', 'co_kham_cls',
-    'sbooking_booking_id', 'sbooking_booking_ma', 'sync_status', 'sync_error', 'synced_at',
+    'sbooking_booking_id', 'sbooking_booking_ma', 'sync_status', 'sync_error', 'synced_at', 'sbooking_ghim',
     'past_consultant_user_ids',
 ])]
 class BookingLog extends Model
@@ -37,6 +37,7 @@ class BookingLog extends Model
         'scheduled_at' => 'datetime',
         'scheduled_end_at' => 'datetime',
         'synced_at' => 'datetime',
+        'sbooking_ghim' => 'boolean',
         'sbooking_booking_id' => 'integer',
         'ket_hop_medical' => 'boolean',
         'co_tu_van' => 'boolean',

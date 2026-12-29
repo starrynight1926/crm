@@ -16,7 +16,7 @@ use Illuminate\Console\Command;
  *       (sync_status != 'checkedin', 'done', 'canceled') → mark canceled.
  *
  * Tin "khách đã tới" từ sbooking có thể bị mất, nên với booking đã đồng bộ chỉ hủy khi bookings:sync
- * vừa kéo được dữ liệu mới. Grace 30 phút.
+ * vừa kéo được dữ liệu mới. Grace 30 phút. Booking admin đang ghim bên sbooking thì không hủy.
  */
 class AutoCancelLateBookings extends Command
 {
@@ -37,6 +37,7 @@ class AutoCancelLateBookings extends Command
         BookingLog::query()
             ->where('status', BookingLog::STATUS_DA_XAC_NHAN)
             ->whereNotIn('sync_status', ['checkedin', 'done', 'canceled'])
+            ->where('sbooking_ghim', false)
             ->whereNotNull('scheduled_at')
             ->where('scheduled_at', '<=', $deadline)
             ->when(! $fresh, fn ($q) => $q->whereNull('sbooking_booking_id'))

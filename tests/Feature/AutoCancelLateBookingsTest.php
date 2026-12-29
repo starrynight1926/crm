@@ -83,6 +83,20 @@ class AutoCancelLateBookingsTest extends TestCase
         $this->assertSame('canceled', $bl->refresh()->sync_status);
     }
 
+    public function test_khong_huy_booking_dang_ghim(): void
+    {
+        $this->pulled(now());
+        $this->mock(SbookingClient::class, fn ($m) => $m->shouldReceive('pushBookingUpdate')->once()->andReturn(true));
+        $bl = $this->makeBooking(['sbooking_ghim' => true]);
+
+        $this->artisan('bookings:auto-cancel-late')->assertExitCode(0);
+        $this->assertSame('approved', $bl->refresh()->sync_status);
+
+        $bl->update(['sbooking_ghim' => false]);
+        $this->artisan('bookings:auto-cancel-late')->assertExitCode(0);
+        $this->assertSame('canceled', $bl->refresh()->sync_status);
+    }
+
     public function test_sbooking_loi_thi_chi_goi_mot_lan_con_lai_de_cron_gui(): void
     {
         $this->pulled(now());

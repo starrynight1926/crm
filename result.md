@@ -3524,3 +3524,14 @@ Nhánh `twentyfirst` (CRM) và `twentieth` (sbooking). Chưa lên production.
 **Khi lên production**
 - Đưa hai app lên cùng lúc, CRM chạy `php artisan migrate`. Migration xóa `sla_policies`, `leads.mkt_recall_at`, `idle_booking_recall_*`: sao lưu DB trước.
 - Chạy `php artisan leads:recall --dry-run` để xem ai sắp bị thu, trước khi scheduler chạy.
+
+## 2026-12-29 — Phase 6.31: Ghim booking 🟡 (xong local, chờ user test)
+
+Admin cần thời gian kiểm tra phòng / thêm thông tin trước khi duyệt thì ghim booking, hệ thống không tự hủy khi quá giờ.
+
+- User chốt: chỉ chặn tự hủy (sale vẫn hủy tay được); ghim giữ tới khi bỏ tay, duyệt xong vẫn còn ghim.
+- Bên Booking: cột `booking.ghim_luc`, `ghim_boi`. Bên CRM: cột `booking_logs.sbooking_ghim`, `bookings:auto-cancel-late` bỏ qua booking có cờ này.
+- Đồng bộ: Booking gửi callback `type=ghim`; mất tin thì `bookings:sync` kéo bù qua `ghim_luc` (chạy ngay trước lệnh tự hủy).
+- Bỏ ghim khi lịch đã quá giờ hẹn thì hỏi lại, vì lịch có thể bị tự hủy trong vài phút.
+- Test: CRM 215 đạt, 82 hỏng (đúng 82 test hỏng từ trước). Thử tay trên browser: ghim, bỏ ghim, CRM nhận callback.
+- Lên production: đưa hai app lên cùng lúc, mỗi app chạy `php artisan migrate`.

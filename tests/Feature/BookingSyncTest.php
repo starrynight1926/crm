@@ -68,6 +68,24 @@ class BookingSyncTest extends TestCase
         return $b->consultants()->wherePivot('position', 1)->value('users.id');
     }
 
+    public function test_nhan_ghim_tu_callback_va_tu_luot_keo(): void
+    {
+        $b = $this->booking(['synced_at' => null]); // còn thay đổi chưa gửi vẫn phải nhận ghim
+        $handler = app(\App\Services\BookingEventHandler::class);
+        $handler->handle($b->lead, ['type' => 'ghim', 'sbooking_booking_id' => $b->sbooking_booking_id, 'ghim' => true]);
+        $this->assertTrue($b->fresh()->sbooking_ghim);
+        $this->assertSame('synced', $b->fresh()->sync_status);
+
+        Http::fakeSequence('*/bookings?*')
+            ->push(['data' => [$this->row($b, ['ghim_luc' => null])], 'meta' => ['last_page' => 1]])
+            ->push(['data' => [$this->row($b, ['ghim_luc' => now()->toJSON()])], 'meta' => ['last_page' => 1]])
+            ->push(['data' => [$this->row($b)], 'meta' => ['last_page' => 1]]); // sbooking bản cũ không trả ghim_luc
+        foreach ([false, true, true] as $mong) {
+            app(SbookingPuller::class)->pull();
+            $this->assertSame($mong, $b->fresh()->sbooking_ghim);
+        }
+    }
+
     public function test_sua_loi_mang_thi_giu_trang_thai_va_cron_gui_ban_moi_nhat(): void
     {
         $b = $this->booking(['sync_status' => 'approved']);

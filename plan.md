@@ -413,6 +413,12 @@ Nguyên tắc UPS: sale cũ **giữ nguyên vị trí** trong vòng chia (không
 - [x] Giao diện chung hai app
 - [ ] User test local, đưa lên production
 
+## Phase 6.31 — Ghim booking ✅ local (2026-12-29, xem result.md)
+- [x] Booking: nút Ghim / Bỏ ghim cho người có quyền duyệt (Dashboard, Danh sách, chi tiết), thẻ "Đã ghim" kèm người ghim
+- [x] Đang ghim thì cả hai lệnh tự hủy (Booking 10 phút, CRM 30 phút) bỏ qua; hủy tay, duyệt, từ chối vẫn như thường
+- [x] Ghim giữ tới khi bỏ tay, kể cả sau khi duyệt
+- [ ] User test local, đưa lên production (hai app cùng lúc, mỗi app chạy `php artisan migrate`)
+
 ## Phase 7 — Ads API + hoàn thiện
 - [ ] Màn 14 đầy đủ: kết nối Facebook Lead Form / TikTok / Google Ads, sync định kỳ
 - [ ] Seed ~200–300k lead giả, test index/pagination/aggregate ở quy mô thật, tune query

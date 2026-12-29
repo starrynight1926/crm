@@ -81,6 +81,8 @@ class SbookingPuller
     private function apply(array $row): bool
     {
         $bl = BookingLog::with('lead')->where('sbooking_booking_id', (int) ($row['id'] ?? 0))->first();
+        // Ghim là của riêng sbooking, CRM không sửa, nên nhận cả khi CRM còn thay đổi chưa gửi.
+        if ($bl && array_key_exists('ghim_luc', $row)) $bl->update(['sbooking_ghim' => (bool) $row['ghim_luc']]);
         // CRM còn thay đổi chưa gửi được thì chờ gửi xong đã, kẻo bản cũ của sbooking đè lên.
         if (! $bl?->lead || $bl->hasUnsentChanges()) return false;
 

@@ -26,11 +26,12 @@ class BookingEventController extends Controller
     public function __invoke(Request $request, string $code)
     {
         $data = $request->validate([
-            'type'         => ['required', 'in:status,comment,edit,delete,validation_error'],
+            'type'         => ['required', 'in:status,comment,edit,delete,validation_error,ghim'],
             'booking_ma'   => ['nullable', 'string', 'max:40'],
             'sbooking_booking_id' => ['nullable', 'integer'],
             'trang_thai_khach' => ['nullable', 'string', 'max:20'],
             'trang_thai'   => ['nullable', 'string', 'max:20'],
+            'ghim'         => ['nullable', 'boolean'], // type=ghim
             'comment'      => ['nullable', 'string', 'max:2000'],
             'summary'      => ['nullable', 'string', 'max:500'], // mô tả edit (VD "Đổi giờ 09:00 → 10:30")
             'ly_do_tu_choi' => ['nullable', 'string', 'max:1000'],
